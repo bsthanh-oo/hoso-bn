@@ -1,0 +1,1374 @@
+// =====================================================================
+//  Hồ sơ BN – Hội chẩn U xương  ·  app.js  (bản 2 – phân loại thủ công, không AI)
+//  Web app (PWA) cho iPhone: nhận ảnh hồ sơ chuyển viện, bác sĩ chọn BN và
+//  tích loại ảnh (XQ / MRI / CLVT phổi / Xạ hình / GPB…), cộng tác nhiều bác sĩ,
+//  trình chiếu và xuất PowerPoint.
+// =====================================================================
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { CONFIG as RAW_CONFIG } from './config.js';
+
+// Chấp nhận cả khi dán nhầm đuôi /rest/v1/ hoặc dấu / cuối
+const CONFIG = {
+  ...RAW_CONFIG,
+  SUPABASE_URL: String(RAW_CONFIG.SUPABASE_URL || '').trim().replace(/\/(rest|auth|storage)\/v1\/?.*$/i, '').replace(/\/+$/, ''),
+  SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
+};
+
+const APP_VERSION = '2.0.0';
+const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
+
+// ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
+const TYPES = [
+  { k: 'xquang',   label: 'X-quang',           short: 'XQ',       c: '#2563EB' },
+  { k: 'mri',      label: 'MRI',               short: 'MRI',      c: '#7C3AED' },
+  { k: 'ct_phoi',  label: 'CLVT phổi',         short: 'CLVT phổi', c: '#0891B2' },
+  { k: 'xa_hinh',  label: 'Xạ hình xương',     short: 'Xạ hình',  c: '#D97706' },
+  { k: 'gpb',      label: 'Giải phẫu bệnh',    short: 'GPB',      c: '#DC2626' },
+  { k: 'hoi_chan', label: 'Biên bản hội chẩn', short: 'Hội chẩn', c: '#4D7C0F' },
+  { k: 'khac',     label: 'Khác',              short: 'Khác',     c: '#64748B' },
+  { k: 'chua_ro',  label: 'Chưa phân loại',    short: 'Chưa phân loại', c: '#94A3B8' },
+];
+const PICK = TYPES.filter((t) => t.k !== 'chua_ro');          // các nút để tích
+const TYPE = Object.fromEntries(TYPES.map((t) => [t.k, t]));
+/** loại của 1 ảnh (giá trị lạ/cũ → Khác) */
+const kindOf = (d) => (TYPE[d.doc_type] ? d.doc_type : (d.doc_type ? 'khac' : 'chua_ro'));
+const typeOf = (k) => TYPE[k] || TYPE.khac;
+
+// ---------- Tiện ích ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+  const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+}));
+
+/** Bỏ dấu, viết hoa, gộp khoảng trắng – để tìm kiếm & phát hiện trùng tên */
+function norm(s) {
+  return String(s ?? '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function fmtDate(d) {
+  if (!d) return '';
+  const m = String(d).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  const x = new Date(d);
+  return isNaN(x) ? '' : x.toLocaleDateString('vi-VN');
+}
+function fmtTime(d) {
+  const x = new Date(d);
+  if (isNaN(x)) return '';
+  return x.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+}
+function initials(name) {
+  return String(name || '').trim().split(/\s+/).filter(Boolean).map((p) => p[0]).join('.').toUpperCase();
+}
+function avatarText(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  return (parts.length > 1 ? parts[parts.length - 2][0] + parts[parts.length - 1][0] : parts[0].slice(0, 2)).toUpperCase();
+}
+const isImage = (f) => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name);
+
+// ---------- Icon ----------
+const I = {
+  inbox: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13"/><path d="M3 13v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5h-5l-1.5 2.5h-5L8 13z"/></svg>',
+  users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  chev: '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
+  ppt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8M8 13V9h2.5a1.5 1.5 0 0 1 0 3H8"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+};
+
+// ---------- Trạng thái ----------
+const S = {
+  user: null, profile: null, teams: [], team: null,
+  members: [], profiles: {}, patients: [], docs: [],
+  secret: null, channel: null, recovering: false, started: false,
+  urls: new Map(),          // storage path -> { url, exp }
+};
+let sb = null;
+let R = null;               // màn đánh dấu ảnh đang mở
+
+const configured = CONFIG.SUPABASE_URL && !/YOUR-PROJECT/.test(CONFIG.SUPABASE_URL) &&
+  CONFIG.SUPABASE_KEY && !/YOUR-/.test(CONFIG.SUPABASE_KEY);
+
+// ---------- Toast / Sheet ----------
+let toastTimer = null;
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('on'), ms);
+}
+function openSheet(title, html, { onClose, wide } = {}) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap';
+  wrap.innerHTML = `<div class="sheet-backdrop" data-act="close-sheet"></div>
+    <div class="sheet" role="dialog" aria-modal="true" ${wide ? 'style="max-width:820px"' : ''}>
+      <div class="sheet-grip"></div>
+      <div class="sheet-head"><h3>${esc(title)}</h3>
+        <button class="icon-btn" data-act="close-sheet" aria-label="Đóng">${I.close}</button></div>
+      <div class="sheet-body">${html}</div>
+    </div>`;
+  wrap._onClose = onClose;
+  $('#sheets').appendChild(wrap);
+  document.body.style.overflow = 'hidden';
+  hydrateImages(wrap);
+  return wrap;
+}
+function closeSheet(wrap) {
+  const w = wrap || $('#sheets').lastElementChild;
+  if (!w || !w.isConnected) return;
+  w.remove();
+  w._onClose?.();
+  if (!$('#sheets').children.length) document.body.style.overflow = '';
+}
+function closeAllSheets() { while ($('#sheets').lastElementChild) closeSheet(); }
+function setSheetTitle(wrap, t) { const h = wrap.querySelector('.sheet-head h3'); if (h) h.textContent = t; }
+
+function openLightbox(src) {
+  const el = document.createElement('div');
+  el.className = 'lightbox';
+  el.innerHTML = `<img src="${esc(src)}" alt=""><button class="icon-btn" aria-label="Đóng">${I.close}</button>`;
+  el.addEventListener('click', () => el.remove());
+  document.body.appendChild(el);
+}
+
+// ---------- Ảnh: URL ký tạm từ kho riêng tư ----------
+async function ensureUrls(paths) {
+  const now = Date.now();
+  const need = [...new Set(paths.filter(Boolean))].filter((p) => {
+    const c = S.urls.get(p);
+    return !c || c.exp - now < 5 * 60 * 1000;
+  });
+  for (let i = 0; i < need.length; i += 100) {
+    const { data, error } = await sb.storage.from('docs').createSignedUrls(need.slice(i, i + 100), 3600);
+    if (error) { console.warn(error); continue; }
+    for (const r of data || []) if (r.signedUrl) S.urls.set(r.path, { url: r.signedUrl, exp: now + 3600 * 1000 });
+  }
+  return paths.map((p) => S.urls.get(p)?.url);
+}
+async function hydrateImages(root = document) {
+  const imgs = $$('img[data-path]', root).filter((im) => !im.getAttribute('src'));
+  if (!imgs.length) return;
+  await ensureUrls(imgs.map((im) => im.dataset.path));
+  for (const im of imgs) {
+    const u = S.urls.get(im.dataset.path)?.url;
+    if (u) im.src = u;
+  }
+}
+const thumbOf = (d) => d.thumb_path || d.storage_path;
+
+// ---------- Dữ liệu ----------
+async function fetchAll(make) {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+function replaceDoc(row) {
+  if (!row) return;
+  const i = S.docs.findIndex((d) => d.id === row.id);
+  if (i >= 0) S.docs[i] = { ...S.docs[i], ...row }; else S.docs.unshift(row);
+}
+function replacePatient(row) {
+  if (!row) return;
+  const i = S.patients.findIndex((p) => p.id === row.id);
+  if (i >= 0) S.patients[i] = { ...S.patients[i], ...row }; else S.patients.push(row);
+  S.patients.sort((a, b) => a.full_name.localeCompare(b.full_name, 'vi'));
+}
+const patientById = (id) => S.patients.find((p) => p.id === id);
+const docById = (id) => S.docs.find((d) => d.id === id);
+const docsOf = (pid) => S.docs.filter((d) => d.patient_id === pid);
+const inboxDocs = () => S.docs.filter((d) => !d.patient_id);
+const who = (userId) => {
+  const p = S.profiles[userId];
+  return p ? (p.title ? p.title + ' ' : '') + (p.full_name || p.email || '') : 'Thành viên';
+};
+const ptLabel = (p) => p ? `${p.full_name}${p.birth_year ? ' (' + p.birth_year + ')' : ''}` : '';
+function sortForSlides(docs) {
+  const order = Object.fromEntries(TYPES.map((t, i) => [t.k, i]));
+  return [...docs].sort((a, b) =>
+    order[kindOf(a)] - order[kindOf(b)] ||
+    String(a.exam_date || '9999').localeCompare(String(b.exam_date || '9999')) ||
+    String(a.created_at).localeCompare(String(b.created_at)));
+}
+async function updateDocs(ids, patch) {
+  const { data, error } = await sb.from('documents').update(patch).in('id', ids).select();
+  if (error) { toast(error.message); return false; }
+  (data || []).forEach(replaceDoc);
+  return true;
+}
+
+// =====================================================================
+//  KHỞI ĐỘNG & ĐĂNG NHẬP
+// =====================================================================
+async function boot() {
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('join')) sessionStorage.setItem('pendingJoin', qs.get('join').toUpperCase());
+  if (/type=recovery/.test(location.hash)) S.recovering = true;
+  if (!configured) return renderNotConfigured();
+  sb = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+  sb.auth.onAuthStateChange((event, session) => {
+    // Không gọi Supabase trực tiếp trong callback (tránh treo) → đẩy sang lượt sau
+    setTimeout(() => {
+      if (event === 'PASSWORD_RECOVERY') { S.recovering = true; return renderAuth('recover'); }
+      if (S.recovering) return;
+      if (event === 'SIGNED_OUT') return onSignedOut();
+      if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session && !S.started) onSignedIn(session);
+      if (event === 'INITIAL_SESSION' && !session) renderAuth();
+    }, 0);
+  });
+}
+
+function brand() {
+  return `<div class="brand"><img src="icons/icon-180.png" alt="">
+    <div><h1>Hồ sơ BN</h1><div class="small muted">Hội chẩn U xương · Sarcoma</div></div></div>`;
+}
+function renderNotConfigured() {
+  $('#app').innerHTML = `<div class="auth">${brand()}
+    <div class="msg err">Chưa cấu hình kết nối máy chủ.</div>
+    <p class="small muted" style="line-height:1.6">Mở file <b>config.js</b>, điền <b>SUPABASE_URL</b> và
+    <b>SUPABASE_KEY</b> (Publishable key) của dự án Supabase, rồi tải lại trang. Xem hướng dẫn trong README.</p></div>`;
+}
+function renderAuth(mode = 'login', note = '') {
+  S.started = false;
+  const signup = mode === 'signup', recover = mode === 'recover', forgot = mode === 'forgot';
+  $('#app').innerHTML = `<div class="auth">
+    ${brand()}
+    ${!recover && !forgot ? `<div class="seg">
+      <button data-act="auth-mode" data-mode="login" class="${!signup ? 'on' : ''}">Đăng nhập</button>
+      <button data-act="auth-mode" data-mode="signup" class="${signup ? 'on' : ''}">Đăng ký</button></div>` : ''}
+    ${note ? `<div class="msg info">${esc(note)}</div>` : ''}
+    <div class="msg err hidden" id="auth-err"></div>
+    <form data-form="${recover ? 'recover' : forgot ? 'forgot' : signup ? 'signup' : 'login'}" autocomplete="on">
+      ${recover ? `<p class="small muted" style="margin-bottom:12px">Đặt mật khẩu mới cho tài khoản.</p>` : ''}
+      ${signup ? `<label class="field"><span>Họ và tên</span><input class="input" name="full_name" required autocomplete="name" placeholder="Trần Đức Thanh"></label>
+        <label class="field"><span>Chức danh</span><input class="input" name="title" placeholder="TS. BS."></label>` : ''}
+      ${!recover ? `<label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="email" inputmode="email"></label>` : ''}
+      ${!forgot ? `<label class="field"><span>${recover ? 'Mật khẩu mới' : 'Mật khẩu'}</span><input class="input" name="password" type="password" required minlength="6" autocomplete="${signup || recover ? 'new-password' : 'current-password'}"></label>` : ''}
+      <button class="btn primary block" type="submit">${recover ? 'Lưu mật khẩu' : forgot ? 'Gửi email đặt lại' : signup ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
+    </form>
+    ${mode === 'login' ? `<p style="text-align:center;margin-top:16px"><button class="btn ghost" data-act="auth-mode" data-mode="forgot">Quên mật khẩu?</button></p>` : ''}
+    ${forgot ? `<p style="text-align:center;margin-top:16px"><button class="btn ghost" data-act="auth-mode" data-mode="login">Quay lại đăng nhập</button></p>` : ''}
+    <p class="xs muted" style="text-align:center;margin-top:28px">Phiên bản ${APP_VERSION}</p>
+  </div>`;
+}
+function authError(msg) {
+  const e = $('#auth-err');
+  if (e) { e.textContent = msg; e.classList.remove('hidden'); }
+}
+const AUTH_ERR = {
+  'Invalid login credentials': 'Email hoặc mật khẩu không đúng.',
+  'Email not confirmed': 'Email chưa được xác nhận. Kiểm tra hộp thư.',
+  'User already registered': 'Email này đã có tài khoản.',
+};
+const viErr = (m) => AUTH_ERR[m] || m;
+
+async function onSignedIn(session) {
+  S.started = true;
+  S.user = session.user;
+  $('#app').innerHTML = '<div class="boot"><div class="spinner"></div></div>';
+  try {
+    await loadProfileAndTeams();
+    if (S.recovering) return;
+    const pj = sessionStorage.getItem('pendingJoin');
+    if (pj) {
+      sessionStorage.removeItem('pendingJoin');
+      if (!S.teams.some((t) => t.join_code === pj) && confirm(`Tham gia nhóm có mã ${pj}?`)) {
+        const { error } = await sb.rpc('join_team', { p_code: pj });
+        if (error) toast(error.message); else await loadProfileAndTeams();
+      }
+    }
+    if (!S.team) return renderOnboarding();
+    await enterTeam(S.team);
+  } catch (e) {
+    console.error(e);
+    $('#app').innerHTML = `<div class="auth">${brand()}<div class="msg err">Không tải được dữ liệu: ${esc(e.message || e)}</div>
+      <button class="btn block" data-act="reload">Thử lại</button>
+      <p style="margin-top:12px"><button class="btn ghost block" data-act="sign-out">Đăng xuất</button></p></div>`;
+  }
+}
+function onSignedOut() {
+  if (S.channel) sb.removeChannel(S.channel);
+  Object.assign(S, { user: null, profile: null, teams: [], team: null, members: [], profiles: {}, patients: [], docs: [], secret: null, channel: null, started: false });
+  S.urls.clear();
+  closeAllSheets();
+  history.replaceState(null, '', location.pathname);
+  renderAuth();
+}
+async function loadProfileAndTeams() {
+  let { data: prof } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+  if (!prof) {
+    const meta = S.user.user_metadata || {};
+    const ins = await sb.from('profiles').insert({ id: S.user.id, email: S.user.email, full_name: meta.full_name || '', title: meta.title || '' }).select().maybeSingle();
+    prof = ins.data || { id: S.user.id, full_name: meta.full_name || '', title: meta.title || '', email: S.user.email };
+  }
+  S.profile = prof;
+  const { data: mem, error } = await sb.from('team_members').select('role, joined_at, team:teams(*)').eq('user_id', S.user.id);
+  if (error) throw error;
+  S.teams = (mem || []).filter((m) => m.team).map((m) => ({ ...m.team, role: m.role, joined_at: m.joined_at }));
+  S.teams.sort((a, b) => String(a.joined_at).localeCompare(String(b.joined_at)));
+  S.team = S.teams.find((t) => t.id === S.profile.default_team_id) || S.teams[0] || null;
+}
+function renderOnboarding() {
+  const pj = sessionStorage.getItem('pendingJoin') || '';
+  $('#app').innerHTML = `<div class="auth">
+    ${brand()}
+    <p style="margin-bottom:18px;line-height:1.5">Xin chào <b>${esc(S.profile.full_name || S.user.email)}</b>. Mỗi nhóm
+      (khoa / trung tâm) dùng chung danh sách bệnh nhân. Hãy tạo nhóm mới hoặc nhập mã nhóm đồng nghiệp gửi.</p>
+    <div class="card pad" style="margin-bottom:14px">
+      <h3 style="font-size:16px;margin-bottom:10px">Tham gia nhóm có sẵn</h3>
+      <form data-form="join">
+        <label class="field"><span>Mã nhóm (8 ký tự)</span>
+          <input class="input" name="code" required value="${esc(pj)}" autocapitalize="characters" style="letter-spacing:.1em;font-weight:700"></label>
+        <button class="btn primary block">Tham gia</button>
+      </form>
+    </div>
+    <div class="card pad">
+      <h3 style="font-size:16px;margin-bottom:10px">Tạo nhóm mới</h3>
+      <form data-form="create-team">
+        <label class="field"><span>Tên nhóm</span><input class="input" name="name" required placeholder="VD: Trung tâm Sarcoma"></label>
+        <button class="btn block">Tạo nhóm</button>
+      </form>
+    </div>
+    <p style="text-align:center;margin-top:20px"><button class="btn ghost" data-act="sign-out">Đăng xuất</button></p>
+  </div>`;
+}
+async function enterTeam(team) {
+  S.team = team;
+  if (S.profile.default_team_id !== team.id) {
+    S.profile.default_team_id = team.id;
+    sb.from('profiles').update({ default_team_id: team.id }).eq('id', S.user.id).then(() => {});
+  }
+  await loadTeamData();
+  subscribeRealtime();
+  if (!location.hash) location.hash = '#/patients';
+  route();
+}
+async function loadTeamData() {
+  const tid = S.team.id;
+  const [patients, docs, mem] = await Promise.all([
+    fetchAll(() => sb.from('patients').select('*').eq('team_id', tid).order('full_name')),
+    fetchAll(() => sb.from('documents').select('*').eq('team_id', tid).order('created_at', { ascending: false })),
+    sb.from('team_members').select('user_id, role, joined_at').eq('team_id', tid),
+  ]);
+  S.patients = patients.sort((a, b) => a.full_name.localeCompare(b.full_name, 'vi'));
+  S.docs = docs;
+  S.members = mem.data || [];
+  const ids = [...new Set([...S.members.map((m) => m.user_id), ...docs.map((d) => d.uploaded_by), ...patients.map((p) => p.created_by)].filter(Boolean))];
+  if (ids.length) {
+    const { data } = await sb.from('profiles').select('id, full_name, title, email').in('id', ids);
+    S.profiles = Object.fromEntries((data || []).map((p) => [p.id, p]));
+  }
+}
+let rtTimer = null;
+function subscribeRealtime() {
+  if (S.channel) sb.removeChannel(S.channel);
+  const tid = S.team.id;
+  S.channel = sb.channel('team-' + tid)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'documents', filter: `team_id=eq.${tid}` }, (pl) => {
+      if (pl.eventType === 'DELETE') S.docs = S.docs.filter((d) => d.id !== pl.old?.id);
+      else replaceDoc(pl.new);
+      scheduleRefresh();
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'patients', filter: `team_id=eq.${tid}` }, (pl) => {
+      if (pl.eventType === 'DELETE') S.patients = S.patients.filter((p) => p.id !== pl.old?.id);
+      else replacePatient(pl.new);
+      scheduleRefresh();
+    })
+    .subscribe();
+}
+function scheduleRefresh() {
+  clearTimeout(rtTimer);
+  rtTimer = setTimeout(renderView, 350);
+}
+
+// =====================================================================
+//  ĐIỀU HƯỚNG & KHUNG
+// =====================================================================
+window.addEventListener('hashchange', () => { if (S.team) route(); });
+function parseRoute() {
+  const h = location.hash.replace(/^#\/?/, '') || 'patients';
+  const [name, id] = h.split('/');
+  return { name, id };
+}
+function route() {
+  if (!$('#view')) {
+    $('#app').innerHTML = `<div id="topbar"></div><main class="view" id="view"></main><nav class="tabbar" id="tabbar"></nav>`;
+  }
+  window.scrollTo(0, 0);
+  renderView();
+}
+function renderTabbar() {
+  const r = parseRoute().name;
+  const n = inboxDocs().length;
+  $('#tabbar').innerHTML = `
+    <a href="#/patients" class="${r === 'patients' || r === 'p' ? 'active' : ''}">${I.users}<span>Bệnh nhân</span></a>
+    <a href="#/inbox" class="${r === 'inbox' ? 'active' : ''}">${I.inbox}<span>Hộp thư</span>${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</a>
+    <a href="javascript:void 0" data-act="open-upload" aria-label="Thêm ảnh"><span class="add-btn">${I.plus}</span></a>
+    <a href="#/settings" class="${r === 'settings' ? 'active' : ''}">${I.gear}<span>Cài đặt</span></a>`;
+}
+function setTop(title, sub = '', back = '') {
+  $('#topbar').innerHTML = `<header class="topbar">
+    ${back ? `<button class="back" data-act="go" data-href="${esc(back)}">${I.back}</button>` : ''}
+    <h1>${esc(title)}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</h1></header>`;
+}
+function renderView() {
+  if (!$('#view') || !S.team) return;
+  const ae = document.activeElement;
+  const keep = ae && ae.id && $('#view').contains(ae) ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
+  const { name, id } = parseRoute();
+  renderTabbar();
+  if (name === 'inbox') renderInbox();
+  else if (name === 'p') renderPatient(id);
+  else if (name === 'settings') renderSettings();
+  else renderPatients();
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch { /* */ } }
+  }
+  hydrateImages($('#view'));
+}
+
+/** Hàng nút tích loại ảnh */
+function typeChips(act, target, selected) {
+  return `<div class="tchips">${PICK.map((t) => `<button type="button" class="tchip ${t.k === selected ? 'on' : ''}" style="--c:${t.c}"
+    data-act="${act}" data-target="${esc(target)}" data-type="${t.k}">${esc(t.short)}</button>`).join('')}</div>`;
+}
+
+// =====================================================================
+//  DANH SÁCH BỆNH NHÂN
+// =====================================================================
+let ptQuery = '';
+function renderPatients() {
+  setTop('Bệnh nhân', `${S.patients.length} hồ sơ · ${S.team.name}`);
+  $('#view').innerHTML = `
+    <div class="row" style="margin-top:6px">
+      <label class="search grow">${I.search}<input id="pt-search" data-input="pt-search" placeholder="Tìm tên, năm sinh, mã BN, chẩn đoán" value="${esc(ptQuery)}" autocomplete="off"></label>
+      <button class="btn primary" data-act="new-patient" aria-label="Thêm bệnh nhân">${I.plus}</button>
+    </div>
+    <div id="pt-list" style="margin-top:12px"></div>`;
+  renderPatientList();
+}
+function renderPatientList() {
+  const box = $('#pt-list');
+  if (!box) return;
+  const q = norm(ptQuery);
+  const list = S.patients.filter((p) => !q || norm([p.full_name, p.birth_year, p.patient_code, p.diagnosis, p.referring_hospital].join(' ')).includes(q));
+  if (!list.length) {
+    box.innerHTML = `<div class="empty">${I.users}<h3>${S.patients.length ? 'Không tìm thấy' : 'Chưa có bệnh nhân'}</h3>
+      <p>${S.patients.length ? 'Thử từ khoá khác.' : 'Bấm <b>+</b> để thêm ảnh hồ sơ và tạo bệnh nhân.'}</p></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="card">${list.map((p) => {
+    const docs = docsOf(p.id);
+    const counts = {};
+    for (const d of docs) counts[kindOf(d)] = (counts[kindOf(d)] || 0) + 1;
+    const meta = [p.birth_year, p.gender, p.patient_code && 'Mã ' + p.patient_code].filter(Boolean).join(' · ');
+    return `<a class="pt-row" href="#/p/${p.id}">
+      <div class="avatar">${esc(avatarText(p.full_name))}</div>
+      <div class="grow">
+        <div class="pt-name ellipsis">${esc(p.full_name)}</div>
+        <div class="pt-meta ellipsis">${esc([meta, p.diagnosis].filter(Boolean).join(' — ') || 'Chưa có thông tin')}</div>
+        <div class="pt-chips">${PICK.filter((t) => counts[t.k]).map((t) => `<span class="chip" style="--c:${t.c}">${esc(t.short)} ${counts[t.k]}</span>`).join('')}
+          ${counts.chua_ro ? `<span class="chip tag-warn">${counts.chua_ro} chưa phân loại</span>` : ''}</div>
+      </div>${I.chev}</a>`;
+  }).join('')}</div>`;
+}
+
+// =====================================================================
+//  HỒ SƠ 1 BỆNH NHÂN
+// =====================================================================
+function renderPatient(id) {
+  const p = patientById(id);
+  if (!p) {
+    setTop('Không tìm thấy', '', '#/patients');
+    $('#view').innerHTML = `<div class="empty"><h3>Hồ sơ không tồn tại hoặc đã bị xoá.</h3></div>`;
+    return;
+  }
+  setTop(p.full_name, [p.birth_year, p.gender].filter(Boolean).join(' · '), '#/patients');
+  const docs = sortForSlides(docsOf(p.id));
+  const kv = [['Năm sinh', p.birth_year], ['Giới', p.gender], ['Mã BN', p.patient_code],
+    ['Chẩn đoán', p.diagnosis], ['Nơi chuyển', p.referring_hospital], ['Ghi chú', p.notes]].filter(([, v]) => v);
+  let html = `<div class="card pt-head">
+    <div class="row"><div class="avatar">${esc(avatarText(p.full_name))}</div>
+      <div class="grow"><h2>${esc(p.full_name)}</h2>
+        <div class="small muted">Tạo bởi ${esc(who(p.created_by))} · ${esc(fmtDate(p.created_at))}</div></div>
+      <button class="btn sm" data-act="edit-patient" data-id="${p.id}">Sửa</button></div>
+    ${kv.length ? `<dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn" data-act="open-upload" data-pid="${p.id}">${I.plus} Thêm ảnh</button>
+      <button class="btn" data-act="slideshow" data-id="${p.id}" ${docs.length ? '' : 'disabled'}>${I.play} Trình chiếu</button>
+      <button class="btn primary" data-act="export" data-id="${p.id}" ${docs.length ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
+    </div>
+  </div>`;
+  if (!docs.length) html += `<div class="empty">${I.folder}<h3>Chưa có ảnh</h3><p>Bấm “Thêm ảnh”, hoặc xếp ảnh từ Hộp thư.</p></div>`;
+  for (const t of TYPES) {
+    const list = docs.filter((d) => kindOf(d) === t.k);
+    if (!list.length) continue;
+    html += `<div class="sec-head"><span class="chip lg ${t.k === 'chua_ro' ? 'tag-warn' : ''}" style="--c:${t.c}">${esc(t.short)}</span>
+      <h3 class="grow">${t.k === 'chua_ro' ? 'Chạm ảnh để đánh dấu loại' : esc(t.label)}</h3><span class="count">${list.length}</span></div>
+      <div class="gallery">${list.map((d) => `<button class="tile" data-act="view-doc" data-id="${d.id}">
+          <img data-path="${esc(thumbOf(d))}" alt="" loading="lazy">
+          <span class="cap">${esc([fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ') || fmtDate(d.created_at))}</span>
+        </button>`).join('')}</div>`;
+  }
+  $('#view').innerHTML = html;
+}
+
+// =====================================================================
+//  HỘP THƯ – ảnh chưa xếp vào hồ sơ (vd gửi qua Phím tắt)
+// =====================================================================
+function renderInbox() {
+  setTop('Hộp thư', S.team.name);
+  const docs = inboxDocs();
+  if (!docs.length) {
+    $('#view').innerHTML = `<div class="empty">${I.inbox}
+      <h3>Hộp thư trống</h3>
+      <p>Ảnh chưa xếp vào hồ sơ bệnh nhân sẽ nằm ở đây<br>(ví dụ ảnh gửi nhanh từ Zalo qua Phím tắt).</p>
+      <p style="margin-top:16px"><button class="btn primary" data-act="open-upload">${I.plus} Thêm ảnh</button></p></div>`;
+    return;
+  }
+  const groups = new Map();
+  for (const d of docs) {
+    const k = d.batch_id || d.id;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(d);
+  }
+  let html = `<p class="small muted" style="margin:6px 4px 0;line-height:1.5">Tích loại cho từng ảnh, rồi xếp vào hồ sơ bệnh nhân.
+    Các ảnh gửi cùng lúc được gom thành 1 lô – có thể xếp cả lô một lần.</p>`;
+  for (const [k, list] of groups) {
+    const first = list[list.length - 1];
+    html += `<div class="batch">
+      <div class="batch-head"><span class="grow"><b>${list.length} ảnh</b> · ${esc(fmtTime(first.created_at))} · ${esc(who(first.uploaded_by))}${first.source === 'shortcut' ? ' · Phím tắt' : ''}</span>
+        ${list.length > 1 ? `<button class="btn sm primary" data-act="assign-batch" data-batch="${esc(k)}">Xếp cả lô…</button>` : ''}</div>
+      <div class="card">${list.map((d) => `<div class="doc-card">
+        <button class="thumb-btn" data-act="view-doc" data-id="${d.id}"><img class="thumb" data-path="${esc(thumbOf(d))}" alt=""></button>
+        <div class="doc-info">
+          ${typeChips('tick-doc', d.id, kindOf(d))}
+          <div class="doc-actions"><button class="btn sm" data-act="assign-one" data-id="${d.id}">Xếp vào BN…</button></div>
+        </div></div>`).join('')}</div></div>`;
+  }
+  $('#view').innerHTML = html;
+}
+
+// =====================================================================
+//  CÀI ĐẶT
+// =====================================================================
+function renderSettings() {
+  setTop('Cài đặt', S.team.name);
+  const isOwner = S.team.role === 'owner';
+  const fnUrl = `${CONFIG.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/ingest`;
+  const joinUrl = `${location.origin}${location.pathname}?join=${S.team.join_code}`;
+  const members = [...S.members].sort((a, b) => (a.role === 'owner' ? -1 : 1) - (b.role === 'owner' ? -1 : 1));
+  $('#view').innerHTML = `
+    <div class="section-title">Tài khoản</div>
+    <div class="card pad">
+      <form data-form="profile">
+        <div class="grid2">
+          <label class="field"><span>Chức danh</span><input class="input" name="title" value="${esc(S.profile.title)}" placeholder="TS. BS."></label>
+          <label class="field"><span>Họ tên</span><input class="input" name="full_name" value="${esc(S.profile.full_name)}" required></label>
+        </div>
+        <div class="row"><span class="small muted grow ellipsis">${esc(S.user.email)}</span><button class="btn sm">Lưu</button></div>
+      </form>
+    </div>
+
+    <div class="section-title">Nhóm hiện tại</div>
+    <div class="card pad stack">
+      ${isOwner ? `<form data-form="team-name" class="row"><input class="input grow" name="name" value="${esc(S.team.name)}" required><button class="btn sm">Đổi tên</button></form>`
+        : `<div class="bold" style="font-size:17px">${esc(S.team.name)}</div>`}
+      <div class="small muted">Gửi mã này cho đồng nghiệp để họ tham gia nhóm (sau khi đăng ký tài khoản):</div>
+      <div class="code-box">${esc(S.team.join_code)}</div>
+      <div class="btn-row">
+        <button class="btn sm" data-act="share-join" data-url="${esc(joinUrl)}">Chia sẻ lời mời</button>
+        <button class="btn sm" data-act="copy" data-text="${esc(S.team.join_code)}">Sao chép mã</button>
+        ${isOwner ? '<button class="btn sm warn" data-act="regen-join">Đổi mã</button>' : ''}
+      </div>
+    </div>
+
+    <div class="section-title">Thành viên (${members.length})</div>
+    <div class="card">${members.map((m) => {
+      const pr = S.profiles[m.user_id] || {};
+      return `<div class="pt-row"><div class="avatar">${esc(avatarText(pr.full_name || pr.email))}</div>
+        <div class="grow"><div class="bold ellipsis">${esc(who(m.user_id))}</div><div class="xs muted ellipsis">${esc(pr.email || '')}</div></div>
+        ${m.role === 'owner' ? '<span class="chip tag-ok">Trưởng nhóm</span>' : ''}
+        ${isOwner && m.user_id !== S.user.id ? `<button class="btn sm danger" data-act="remove-member" data-uid="${m.user_id}">Xoá</button>` : ''}
+      </div>`;
+    }).join('')}</div>
+
+    <div class="section-title">Gửi nhanh từ Zalo (tuỳ chọn)</div>
+    <div class="card pad stack">
+      <p class="small" style="line-height:1.5">Tạo 1 Phím tắt iOS để nút <b>Chia sẻ</b> của Zalo / Ảnh có mục <b>“Gửi vào Hồ sơ BN”</b>.
+        Ảnh vào thẳng <b>Hộp thư</b> của nhóm <b>${esc(S.team.name)}</b>; sau đó mở app tích loại và xếp vào BN.
+        Cần làm thêm Bước 4 trong hướng dẫn cài đặt (hàm <b>ingest</b>).</p>
+      <label class="field"><span>Địa chỉ (URL)</span><div class="row"><div class="mono grow">${esc(fnUrl)}</div>
+        <button class="btn sm" data-act="copy" data-text="${esc(fnUrl)}">Chép</button></div></label>
+      <label class="field"><span>Mã cá nhân (giữ bí mật)</span><div class="row"><div class="mono grow" id="tok">${S.secret ? esc(S.secret) : '••••••••••••••••'}</div>
+        <button class="btn sm" data-act="show-token">${S.secret ? 'Chép' : 'Hiện'}</button></div></label>
+      <button class="btn sm warn" data-act="regen-token">Đổi mã cá nhân (khi lộ mã)</button>
+      <details class="howto"><summary>Hướng dẫn tạo Phím tắt (làm 1 lần)</summary>
+        <ol>
+          <li>Mở app <b>Phím tắt</b> (Shortcuts) → <b>+</b> → đặt tên <b>Gửi vào Hồ sơ BN</b>.</li>
+          <li>Bấm <b>ⓘ</b> → bật <b>Hiển thị trong Bảng chia sẻ</b> → Xong. Ở dòng đầu “Nhận <b>Bất kỳ</b> đầu vào…” bấm <b>Bất kỳ</b> → Xoá tất cả → chỉ tích <b>Hình ảnh</b>.</li>
+          <li>Thêm tác vụ <b>Lặp lại với Từng mục</b> (Repeat with Each) → <b>Đầu vào Phím tắt</b>.
+            3 tác vụ tiếp theo phải nằm <b>giữa</b> dòng “Lặp lại…” và “Kết thúc Lặp lại” (bấm giữ để kéo).</li>
+          <li>Bên trong vòng lặp: <b>Chuyển đổi Hình ảnh</b> → <b>JPEG</b> (đầu vào: <i>Mục Lặp lại</i>).</li>
+          <li>Thêm <b>Đổi kích cỡ Hình ảnh</b> → Chiều rộng <b>2000</b>.</li>
+          <li>Thêm <b>Nhận Nội dung của URL</b>: dán URL ở trên. Mở rộng: Phương thức <b>POST</b>;
+            Tiêu đề (Headers) → Thêm tiêu đề mới: khoá <b>x-ingest-token</b>, văn bản = <b>mã cá nhân</b>;
+            Nội dung yêu cầu: <b>Biểu mẫu</b> → Thêm trường mới → <b>Tệp</b>, khoá <b>file</b>, bấm ô Tệp → Chọn Biến → <i>Hình ảnh đã đổi kích cỡ</i>.</li>
+          <li>Dưới dòng “Kết thúc Lặp lại”: <b>Hiển thị Thông báo</b> “Đã gửi ảnh vào Hồ sơ BN” → Xong.</li>
+          <li>Lần đầu chạy, iPhone hỏi cho phép kết nối → <b>Luôn cho phép</b>.</li>
+          <li>Dùng: Zalo mở ảnh → <b>Chia sẻ</b> → <b>Gửi vào Hồ sơ BN</b>. Nếu Zalo không hiện bảng chia sẻ của iOS:
+            <b>Lưu ảnh</b> về máy → app <b>Ảnh</b> → chọn nhiều ảnh → Chia sẻ → <b>Gửi vào Hồ sơ BN</b>.</li>
+        </ol>
+        <p class="xs muted">Các ảnh gửi liên tiếp trong ~90 giây được gom thành 1 lô.</p>
+      </details>
+    </div>
+
+    <div class="section-title">Nhóm khác</div>
+    <div class="card pad stack">
+      ${S.teams.length > 1 ? `<label class="field"><span>Chuyển nhóm</span><select class="input" data-change="switch-team">
+        ${S.teams.map((t) => `<option value="${t.id}" ${t.id === S.team.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : ''}
+      <form data-form="join" class="row"><input class="input grow" name="code" placeholder="Mã nhóm khác" autocapitalize="characters" required><button class="btn sm">Tham gia</button></form>
+      <form data-form="create-team" class="row"><input class="input grow" name="name" placeholder="Tên nhóm mới" required><button class="btn sm">Tạo</button></form>
+      ${!isOwner ? '<button class="btn sm danger" data-act="leave-team">Rời nhóm này</button>' : ''}
+    </div>
+
+    <div class="section-title">Cài lên iPhone</div>
+    <div class="card pad"><p class="small" style="line-height:1.55">Mở trang này bằng <b>Safari</b> → nút <b>Chia sẻ</b> → <b>Thêm vào MH chính</b>. App sẽ có biểu tượng riêng và mở toàn màn hình như app thường.</p></div>
+
+    <p style="margin-top:22px"><button class="btn danger block" data-act="sign-out">Đăng xuất</button></p>
+    <p class="xs muted" style="text-align:center;margin-top:14px">Hồ sơ BN · phiên bản ${APP_VERSION}</p>`;
+}
+
+// =====================================================================
+//  THÊM ẢNH: chọn ảnh → chọn BN + tích loại → lưu
+// =====================================================================
+function openUpload(pid = '') {
+  const w = openSheet('Thêm ảnh hồ sơ', `
+    <label class="big-btn">${I.photo}<span>Chọn ảnh từ thư viện</span>
+      <input type="file" accept="image/*" multiple class="vh" data-change="pick-files"></label>
+    <label class="big-btn">${I.camera}<span>Chụp ảnh giấy tờ / phim</span>
+      <input type="file" accept="image/*" capture="environment" class="vh" data-change="pick-files"></label>
+    <p class="small muted" style="line-height:1.5">Mẹo: trong Zalo bấm giữ ảnh → <b>Lưu</b>, rồi chọn nhiều ảnh cùng lúc ở đây.
+      Bước sau anh chọn bệnh nhân và tích loại cho từng ảnh.</p>`);
+  w._pid = pid;
+}
+
+function openReview(files, pid = '') {
+  const list = [...files].filter(isImage).slice(0, 40);
+  if (!list.length) return toast('Chỉ hỗ trợ tệp ảnh');
+  R = { pid, items: list.map((f) => ({ id: uid(), f, url: URL.createObjectURL(f), type: '' })), saving: false };
+  R.wrap = openSheet(`Đánh dấu ${R.items.length} ảnh`, '<div id="rv"></div>', {
+    wide: true,
+    onClose: () => { if (R && !R.saving) { R.items.forEach((it) => URL.revokeObjectURL(it.url)); R = null; } },
+  });
+  renderReview();
+}
+function renderReview() {
+  if (!R) return;
+  const box = R.wrap.querySelector('#rv');
+  const p = R.pid ? patientById(R.pid) : null;
+  const allType = R.items.length && R.items.every((it) => it.type && it.type === R.items[0].type) ? R.items[0].type : '';
+  const unmarked = R.items.filter((it) => !it.type).length;
+  box.innerHTML = `
+    <div class="field"><span class="lbl">Bệnh nhân</span>
+      <div class="row"><button type="button" class="pick-btn grow" data-act="review-pick">
+        ${p ? `<div class="avatar sm">${esc(avatarText(p.full_name))}</div><span class="grow bold">${esc(ptLabel(p))}</span>`
+            : `<span class="grow muted">Chọn bệnh nhân… <span class="xs">(bỏ trống → ảnh vào Hộp thư)</span></span>`}${I.chev}</button>
+        ${p ? `<button type="button" class="icon-btn" data-act="review-clear" aria-label="Bỏ chọn bệnh nhân">${I.close}</button>` : ''}</div></div>
+    <div class="field"><span class="lbl">Đánh dấu tất cả là</span>${typeChips('tick-all', 'all', allType)}</div>
+    <div class="rv-list">${R.items.map((it, i) => `<div class="rv-item">
+        <div class="rv-img"><button type="button" class="rv-zoom" data-act="rv-zoom" data-rid="${it.id}" aria-label="Xem lớn"><img src="${it.url}" alt=""></button>
+          <span class="rv-no">${i + 1}</span>
+          <button type="button" class="rv-x" data-act="rv-remove" data-rid="${it.id}" aria-label="Bỏ ảnh này">${I.close}</button></div>
+        <div class="grow">${typeChips('tick', it.id, it.type)}</div>
+      </div>`).join('')}</div>
+    <label class="field" style="margin-top:14px"><span>Ngày chụp / kết quả <span class="muted">(tuỳ chọn, áp cho tất cả)</span></span>
+      <input type="date" class="input" id="rv-date" value="${esc(R.date || '')}"></label>
+    ${unmarked ? `<p class="small" style="color:var(--warn);margin-bottom:10px">${unmarked} ảnh chưa tích loại – sẽ nằm ở mục “Chưa phân loại”.</p>` : ''}
+    <button class="btn primary block" data-act="review-save" ${R.items.length ? '' : 'disabled'}>Lưu ${R.items.length} ảnh${p ? ' vào ' + esc(p.full_name) : ' vào Hộp thư'}</button>`;
+}
+
+async function loadImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+}
+function drawScaled(img, max, q) {
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * s));
+  const h = Math.max(1, Math.round(img.naturalHeight * s));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Không nén được ảnh'))), 'image/jpeg', q));
+}
+async function compressImage(file) {
+  const img = await loadImage(file);
+  return { full: await drawScaled(img, 2000, 0.85), thumb: await drawScaled(img, 480, 0.72) };
+}
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; await fn(items[k], k); }
+  }));
+}
+
+async function saveReview() {
+  const rv = R;
+  rv.saving = true;
+  rv.date = $('#rv-date', rv.wrap)?.value || '';
+  const p = rv.pid ? patientById(rv.pid) : null;
+  const batch = 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+  setSheetTitle(rv.wrap, `Đang lưu ${rv.items.length} ảnh`);
+  rv.wrap.querySelector('#rv').innerHTML = `
+    ${p ? `<p class="small" style="margin-bottom:8px">Vào hồ sơ <b>${esc(p.full_name)}</b></p>` : ''}
+    ${rv.items.map((it) => `<div class="prog-item"><img src="${it.url}" alt=""><span class="chip" style="--c:${typeOf(it.type || 'chua_ro').c}">${esc(typeOf(it.type || 'chua_ro').short)}</span>
+      <span class="grow small" data-st="${it.id}">Đang chờ</span></div>`).join('')}
+    <p class="small muted" id="prog-note" style="margin-top:10px">Có thể đóng bảng này – app vẫn tiếp tục lưu.</p>`;
+  const setSt = (it, s) => { const el = rv.wrap.querySelector(`[data-st="${it.id}"]`); if (el) el.textContent = s; };
+  let ok = 0;
+  await pool(rv.items, 3, async (it) => {
+    try {
+      setSt(it, 'Đang nén…');
+      const { full, thumb } = await compressImage(it.f);
+      setSt(it, 'Đang tải lên…');
+      const base = `${S.team.id}/${it.id}`;
+      const u1 = await sb.storage.from('docs').upload(base + '.jpg', full, { contentType: 'image/jpeg' });
+      if (u1.error) throw u1.error;
+      const u2 = await sb.storage.from('docs').upload(base + '_t.jpg', thumb, { contentType: 'image/jpeg' });
+      const ins = await sb.from('documents').insert({
+        id: it.id, team_id: S.team.id, storage_path: base + '.jpg', thumb_path: u2.error ? null : base + '_t.jpg',
+        batch_id: batch, source: 'app', uploaded_by: S.user.id,
+        patient_id: rv.pid || null, doc_type: it.type || 'chua_ro', exam_date: rv.date || null,
+      }).select().single();
+      if (ins.error) throw ins.error;
+      replaceDoc(ins.data);
+      ok++;
+      setSt(it, '✓ Đã lưu');
+    } catch (e) {
+      console.error(e);
+      setSt(it, 'Lỗi: ' + (e.message || e));
+    }
+  });
+  rv.items.forEach((it) => setTimeout(() => URL.revokeObjectURL(it.url), 5000));
+  if (R === rv) R = null;
+  renderView();
+  setSheetTitle(rv.wrap, ok === rv.items.length ? 'Đã lưu xong' : 'Có ảnh bị lỗi');
+  const note = rv.wrap.querySelector('#prog-note');
+  if (note) {
+    note.innerHTML = `Đã lưu <b>${ok}/${rv.items.length}</b> ảnh ${p ? 'vào hồ sơ <b>' + esc(p.full_name) + '</b>' : 'vào <b>Hộp thư</b>'}.`;
+    note.insertAdjacentHTML('afterend', `<div class="btn-row" style="margin-top:12px">
+      <button class="btn primary" data-act="go" data-href="${p ? '#/p/' + p.id : '#/inbox'}" data-close="1">${p ? 'Mở hồ sơ' : 'Xem Hộp thư'}</button></div>`);
+  }
+}
+
+// =====================================================================
+//  CHỌN / TẠO BỆNH NHÂN
+// =====================================================================
+function openPatientPicker({ title = 'Chọn bệnh nhân', current = '', onPick }) {
+  const wrap = openSheet(title, `
+    <label class="search">${I.search}<input id="pick-q" data-input="pick-search" placeholder="Tìm tên, năm sinh, mã BN" autocomplete="off"></label>
+    <div class="pick-list" id="pick-list"></div>
+    <button class="btn primary block" style="margin-top:12px" data-act="pick-new">${I.plus} Tạo bệnh nhân mới</button>`);
+  wrap._onPick = onPick;
+  wrap._current = current;
+  renderPickList(wrap, '');
+  return wrap;
+}
+function renderPickList(wrap, q) {
+  const box = wrap.querySelector('#pick-list');
+  const nq = norm(q);
+  const list = S.patients.filter((p) => !nq || norm([p.full_name, p.birth_year, p.patient_code, p.diagnosis].join(' ')).includes(nq));
+  box.innerHTML = list.length ? list.slice(0, 300).map((p) => `<button class="pick-item" data-act="pick" data-pid="${p.id}">
+      <div class="avatar sm">${esc(avatarText(p.full_name))}</div>
+      <div class="grow"><div class="bold">${esc(p.full_name)}${p.id === wrap._current ? ' <span class="chip tag-ok">Đang chọn</span>' : ''}</div>
+      <div class="xs muted">${esc([p.birth_year, p.patient_code, p.diagnosis].filter(Boolean).join(' · '))}</div></div></button>`).join('')
+    : `<p class="small muted" style="padding:12px">${S.patients.length ? 'Không có bệnh nhân phù hợp.' : 'Chưa có bệnh nhân – bấm “Tạo bệnh nhân mới”.'}</p>`;
+}
+function openPatientForm(p = null, { onCreated, prefillName = '' } = {}) {
+  const v = p || { full_name: prefillName };
+  const w = openSheet(p ? 'Sửa hồ sơ' : 'Bệnh nhân mới', `
+    <form data-form="patient" data-id="${p ? p.id : ''}">
+      <label class="field"><span>Họ và tên *</span><input class="input" name="full_name" required value="${esc(v.full_name || '')}" autocapitalize="characters"></label>
+      <div class="grid2">
+        <label class="field"><span>Năm sinh</span><input class="input" name="birth_year" inputmode="numeric" pattern="\\d{4}" value="${esc(v.birth_year || '')}"></label>
+        <label class="field"><span>Giới</span><select class="input" name="gender">
+          <option value=""></option><option ${v.gender === 'Nam' ? 'selected' : ''}>Nam</option><option ${v.gender === 'Nữ' ? 'selected' : ''}>Nữ</option></select></label>
+      </div>
+      <label class="field"><span>Mã BN</span><input class="input" name="patient_code" value="${esc(v.patient_code || '')}"></label>
+      <label class="field"><span>Chẩn đoán</span><input class="input" name="diagnosis" value="${esc(v.diagnosis || '')}"></label>
+      <label class="field"><span>Nơi chuyển đến</span><input class="input" name="referring_hospital" value="${esc(v.referring_hospital || '')}"></label>
+      <label class="field"><span>Ghi chú</span><textarea class="input" name="notes">${esc(v.notes || '')}</textarea></label>
+      <button class="btn primary block">${p ? 'Lưu' : 'Tạo hồ sơ'}</button>
+    </form>
+    ${p ? `<button class="btn danger block" style="margin-top:12px" data-act="delete-patient" data-id="${p.id}">Xoá hồ sơ (ảnh trả về Hộp thư)</button>` : ''}`);
+  w._onCreated = onCreated;
+}
+
+// =====================================================================
+//  XEM / SỬA 1 ẢNH
+// =====================================================================
+function openDoc(id) {
+  const d = docById(id);
+  if (!d) return;
+  const p = d.patient_id ? patientById(d.patient_id) : null;
+  const w = openSheet(typeOf(kindOf(d)).label, `
+    <button type="button" class="viewer-btn" data-act="open-full" data-id="${d.id}"><img class="viewer-img" data-path="${esc(d.storage_path)}" alt=""></button>
+    <p class="xs muted" style="margin:6px 2px 12px">Chạm ảnh để xem cỡ gốc · Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}</p>
+    <div class="field"><span class="lbl">Loại ảnh</span><div id="doc-chips">${typeChips('tick-doc', d.id, kindOf(d))}</div></div>
+    <div class="row" style="margin-bottom:12px"><span class="small grow">Hồ sơ: ${p ? `<b>${esc(ptLabel(p))}</b>` : '<i>chưa xếp (Hộp thư)</i>'}</span>
+      <button class="btn sm" data-act="assign-one" data-id="${d.id}">${p ? 'Chuyển BN' : 'Xếp vào BN…'}</button></div>
+    <form data-form="doc" data-id="${d.id}">
+      <div class="grid2">
+        <label class="field"><span>Ngày chụp / KQ</span><input class="input" type="date" name="exam_date" value="${esc(d.exam_date || '')}"></label>
+        <label class="field"><span>Vị trí</span><input class="input" name="body_part" value="${esc(d.body_part || '')}" placeholder="VD: Đùi trái"></label>
+      </div>
+      <label class="field"><span>Kết luận <span class="muted">(hiện trên slide)</span></span><textarea class="input" name="summary">${esc(d.summary || '')}</textarea></label>
+      <label class="field"><span>Ghi chú</span><textarea class="input" name="note" style="min-height:60px">${esc(d.note || '')}</textarea></label>
+      <button class="btn primary block">Lưu</button>
+    </form>
+    <div class="btn-row" style="margin-top:12px">
+      ${p ? `<button class="btn" data-act="unassign" data-id="${d.id}">Trả về Hộp thư</button>` : ''}
+      <button class="btn danger" data-act="delete-doc" data-id="${d.id}">Xoá ảnh</button>
+    </div>`);
+  w._docId = d.id;
+}
+
+// =====================================================================
+//  TRÌNH CHIẾU
+// =====================================================================
+function patientTitleLines(p, anon = false) {
+  return {
+    name: anon ? initials(p.full_name) : p.full_name,
+    meta: [p.birth_year && `Năm sinh ${p.birth_year}`, p.gender, !anon && p.patient_code && `Mã BN ${p.patient_code}`].filter(Boolean).join('  •  '),
+    dx: p.diagnosis ? `Chẩn đoán: ${p.diagnosis}` : '',
+    from: p.referring_hospital ? `Nơi chuyển: ${p.referring_hospital}` : '',
+  };
+}
+const slideCaption = (d) => [typeOf(kindOf(d)).label, fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ');
+
+async function startSlideshow(pid) {
+  const p = patientById(pid);
+  const docs = sortForSlides(docsOf(pid));
+  await ensureUrls(docs.map((d) => d.storage_path));
+  let i = 0;
+  const el = document.createElement('div');
+  el.className = 'show';
+  document.body.appendChild(el);
+  document.body.style.overflow = 'hidden';
+  const tl = patientTitleLines(p);
+  const draw = () => {
+    if (i === 0) {
+      el.innerHTML = `<div class="show-top"><h3>${esc(p.full_name)}</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
+        <div class="show-title"><div><h2>${esc(tl.name)}</h2><p>${esc(tl.meta)}<br>${esc(tl.dx)}<br>${esc(tl.from)}</p></div></div>
+        <div class="show-foot"><span>${esc(S.team.name)}</span><span>1 / ${docs.length + 1}</span><button class="btn sm" data-show="next">Tiếp ›</button></div>`;
+      return;
+    }
+    const d = docs[i - 1];
+    const u = S.urls.get(d.storage_path)?.url || '';
+    el.innerHTML = `<div class="show-top"><h3 class="ellipsis">${esc(slideCaption(d))}</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
+      <div class="show-body"><div class="show-img"><img src="${esc(u)}" alt=""></div>
+        ${d.summary || d.note ? `<div class="show-side">${esc(d.summary || '')}${d.note ? `<p style="margin-top:10px;color:#FCD34D">${esc(d.note)}</p>` : ''}</div>` : ''}</div>
+      <div class="show-foot"><button class="btn sm" data-show="prev">‹ Trước</button><span>${i + 1} / ${docs.length + 1}</span>
+        <button class="btn sm" data-show="next" ${i >= docs.length ? 'disabled' : ''}>Tiếp ›</button></div>`;
+  };
+  const go = (k) => { i = Math.max(0, Math.min(docs.length, i + k)); draw(); };
+  const close = () => { el.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') go(1);
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(-1);
+    else if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKey);
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-show]');
+    if (b) { if (b.dataset.show === 'close') close(); else go(b.dataset.show === 'next' ? 1 : -1); }
+  });
+  let x0 = null;
+  el.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  el.addEventListener('touchend', (e) => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
+    x0 = null;
+  });
+  draw();
+}
+
+// =====================================================================
+//  XUẤT POWERPOINT
+// =====================================================================
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if ([...document.scripts].some((s) => s.src === src)) return res();
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('Không tải được thư viện PowerPoint'));
+    document.head.appendChild(s);
+  });
+}
+async function imageForPptx(path) {
+  const [u] = await ensureUrls([path]);
+  const blob = await (await fetch(u)).blob();
+  const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+  const dim = await new Promise((res) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res({ w: 4, h: 3 }); im.src = dataUrl; });
+  return { dataUrl, ...dim };
+}
+function fitBox(w, h, box) {
+  const r = w / h;
+  let bw = box.w, bh = box.w / r;
+  if (bh > box.h) { bh = box.h; bw = bh * r; }
+  return { x: box.x + (box.w - bw) / 2, y: box.y + (box.h - bh) / 2, w: bw, h: bh };
+}
+function openExport(pid) {
+  const p = patientById(pid);
+  openSheet('Xuất PowerPoint', `
+    <p class="small" style="margin-bottom:10px">Tạo file .pptx cho <b>${esc(p.full_name)}</b>: 1 slide tiêu đề, slide tóm tắt (nếu có ghi kết luận), và mỗi ảnh 1 slide theo thứ tự mục.</p>
+    <label class="check"><input type="checkbox" id="ex-sum" checked> Kèm slide tóm tắt kết luận</label>
+    <label class="check"><input type="checkbox" id="ex-anon"> Ẩn họ tên BN (viết tắt) trên slide</label>
+    <p class="xs muted" style="margin:4px 0 12px">Lưu ý: ảnh phim/phiếu kết quả có thể vẫn in tên BN.</p>
+    <div id="ex-status" class="small muted"></div>
+    <div class="btn-row" id="ex-actions" style="margin-top:12px"><button class="btn primary" data-act="do-export" data-id="${p.id}">${I.ppt} Tạo file</button></div>`);
+}
+async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = () => {}) {
+  await loadScript(PPTX_CDN);
+  const docs = sortForSlides(docsOf(p.id));
+  const pptx = new window.PptxGenJS();
+  pptx.layout = 'LAYOUT_WIDE'; // 13.33 x 7.5 in
+  pptx.author = who(S.user.id);
+  pptx.company = S.team.name;
+  pptx.title = `Hội chẩn – ${anon ? initials(p.full_name) : p.full_name}`;
+  const F = 'Arial', DARK = '0E3B47';
+  const tl = patientTitleLines(p, anon);
+
+  let s = pptx.addSlide();
+  s.background = { color: DARK };
+  s.addText(tl.name, { x: 0.7, y: 1.9, w: 11.9, h: 1.1, fontSize: 40, bold: true, color: 'FFFFFF', fontFace: F });
+  if (tl.meta) s.addText(tl.meta, { x: 0.7, y: 3.0, w: 11.9, h: 0.5, fontSize: 18, color: 'BFD8DE', fontFace: F });
+  if (tl.dx) s.addText(tl.dx, { x: 0.7, y: 3.65, w: 11.9, h: 0.9, fontSize: 20, color: 'FFFFFF', fontFace: F, valign: 'top' });
+  if (tl.from) s.addText(tl.from, { x: 0.7, y: 4.55, w: 11.9, h: 0.5, fontSize: 16, color: 'BFD8DE', fontFace: F });
+  s.addText(`${S.team.name}  ·  ${new Date().toLocaleDateString('vi-VN')}`, { x: 0.7, y: 6.6, w: 11.9, h: 0.4, fontSize: 12, color: '7FA6AF', fontFace: F });
+
+  const rows = docs.filter((d) => d.summary || d.note);
+  if (summary && rows.length) {
+    s = pptx.addSlide();
+    s.addText('Tóm tắt cận lâm sàng', { x: 0.4, y: 0.25, w: 12.5, h: 0.6, fontSize: 24, bold: true, color: DARK, fontFace: F });
+    const H = (t) => ({ text: t, options: { bold: true, fill: { color: 'E3F0F2' }, color: DARK } });
+    s.addTable([[H('Loại'), H('Ngày'), H('Vị trí'), H('Kết luận / ghi chú')],
+      ...rows.map((d) => [typeOf(kindOf(d)).label, fmtDate(d.exam_date), d.body_part || '', [d.summary, d.note].filter(Boolean).join('\n')])], {
+      x: 0.4, y: 1.0, w: 12.5, colW: [2.0, 1.3, 2.2, 7.0], fontSize: 12, fontFace: F, color: '1F2D33', valign: 'top',
+      border: { type: 'solid', pt: 0.5, color: 'C9D3D8' }, autoPage: true, autoPageRepeatHeader: true, autoPageHeaderRows: 1, newSlideStartY: 0.5,
+    });
+  }
+
+  let k = 0;
+  for (const d of docs) {
+    onProgress(++k, docs.length);
+    let img;
+    try { img = await imageForPptx(d.storage_path); } catch { continue; }
+    s = pptx.addSlide();
+    const t = typeOf(kindOf(d));
+    s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.14, h: 7.5, fill: { color: t.c.slice(1) }, line: { color: t.c.slice(1) } });
+    s.addText(slideCaption(d), { x: 0.4, y: 0.2, w: 12.5, h: 0.6, fontSize: 22, bold: true, color: DARK, fontFace: F });
+    const side = [d.summary, d.note && `Ghi chú: ${d.note}`].filter(Boolean).join('\n\n');
+    const box = side ? { x: 0.4, y: 0.95, w: 8.7, h: 6.25 } : { x: 0.4, y: 0.95, w: 12.5, h: 6.25 };
+    s.addImage({ data: img.dataUrl, ...fitBox(img.w, img.h, box) });
+    if (side) {
+      s.addText(side, { x: 9.3, y: 0.95, w: 3.6, h: 6.25, fontSize: 14, color: '1F2D33', fontFace: F, valign: 'top', fill: { color: 'F1F5F7' }, margin: 10 });
+      s.addNotes(side);
+    }
+    s.addText(anon ? initials(p.full_name) : p.full_name, { x: 0.4, y: 7.1, w: 12.5, h: 0.3, fontSize: 10, color: '7D8B93', fontFace: F });
+  }
+  const blob = await pptx.write({ outputType: 'blob' });
+  const safe = norm(anon ? initials(p.full_name) : p.full_name).replace(/\s+/g, '_') || 'BN';
+  return new File([blob], `HoiChan_${safe}_${new Date().toISOString().slice(0, 10)}.pptx`,
+    { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+}
+
+// =====================================================================
+//  XỬ LÝ SỰ KIỆN
+// =====================================================================
+async function setDocType(id, type) {
+  const d = docById(id);
+  if (!d) return;
+  const next = kindOf(d) === type ? 'chua_ro' : type;   // bấm lại nút đang chọn = bỏ tích
+  if (!(await updateDocs([id], { doc_type: next }))) return;
+  // cập nhật các hàng nút đang hiển thị cho ảnh này
+  $$(`[data-act="tick-doc"][data-target="${CSS.escape(id)}"]`).forEach((b) => b.classList.toggle('on', b.dataset.type === next));
+  const w = $('#sheets').lastElementChild;
+  if (w && w._docId === id) setSheetTitle(w, typeOf(next).label);
+  scheduleRefresh();
+}
+function assignPicker(ids, current = '') {
+  openPatientPicker({
+    title: ids.length > 1 ? `Xếp ${ids.length} ảnh vào…` : 'Xếp ảnh vào bệnh nhân',
+    current,
+    onPick: async (pid) => {
+      if (await updateDocs(ids, { patient_id: pid })) {
+        closeAllSheets();
+        renderView();
+        toast(`Đã xếp ${ids.length} ảnh vào ${patientById(pid)?.full_name || ''}`);
+      }
+    },
+  });
+}
+
+const actions = {
+  'reload': () => location.reload(),
+  'go': (el) => { if (el.dataset.close) closeAllSheets(); location.hash = el.dataset.href; },
+  'close-sheet': (el) => closeSheet(el.closest('.sheet-wrap')),
+  'auth-mode': (el) => renderAuth(el.dataset.mode),
+  'sign-out': async () => { if (confirm('Đăng xuất?')) await sb.auth.signOut(); },
+  'open-upload': (el) => openUpload(el.dataset.pid || (parseRoute().name === 'p' ? parseRoute().id : '')),
+  'view-doc': (el) => openDoc(el.dataset.id),
+  'open-full': async (el) => {
+    const d = docById(el.dataset.id);
+    const [u] = await ensureUrls([d.storage_path]);
+    if (u) openLightbox(u);
+  },
+
+  // --- màn đánh dấu ---
+  'tick': (el) => {
+    const it = R?.items.find((x) => x.id === el.dataset.target);
+    if (!it) return;
+    it.type = it.type === el.dataset.type ? '' : el.dataset.type;
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    renderReview();
+  },
+  'tick-all': (el) => {
+    if (!R) return;
+    const t = el.dataset.type;
+    const all = R.items.every((it) => it.type === t);
+    R.items.forEach((it) => { it.type = all ? '' : t; });
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    renderReview();
+  },
+  'rv-remove': (el) => {
+    if (!R) return;
+    const it = R.items.find((x) => x.id === el.dataset.rid);
+    if (it) URL.revokeObjectURL(it.url);
+    R.items = R.items.filter((x) => x.id !== el.dataset.rid);
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    if (!R.items.length) return closeSheet(R.wrap);
+    setSheetTitle(R.wrap, `Đánh dấu ${R.items.length} ảnh`);
+    renderReview();
+  },
+  'rv-zoom': (el) => { const it = R?.items.find((x) => x.id === el.dataset.rid); if (it) openLightbox(it.url); },
+  'review-pick': () => {
+    if (!R) return;
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    openPatientPicker({ current: R.pid, onPick: (pid) => { if (R) { R.pid = pid; renderReview(); } } });
+  },
+  'review-clear': () => { if (R) { R.date = $('#rv-date', R.wrap)?.value || R.date; R.pid = ''; renderReview(); } },
+  'review-save': (el) => { el.disabled = true; return saveReview(); },
+
+  // --- chọn bệnh nhân ---
+  'pick': (el) => {
+    const wrap = el.closest('.sheet-wrap');
+    const cb = wrap._onPick;
+    closeSheet(wrap);
+    cb?.(el.dataset.pid);
+  },
+  'pick-new': (el) => {
+    const picker = el.closest('.sheet-wrap');
+    const q = picker.querySelector('#pick-q')?.value || '';
+    openPatientForm(null, {
+      prefillName: q.toUpperCase(),
+      onCreated: (p) => { const cb = picker._onPick; closeSheet(picker); cb?.(p.id); },
+    });
+  },
+
+  // --- ảnh đã lưu ---
+  'tick-doc': (el) => setDocType(el.dataset.target, el.dataset.type),
+  'assign-one': (el) => assignPicker([el.dataset.id], docById(el.dataset.id)?.patient_id || ''),
+  'assign-batch': (el) => assignPicker(inboxDocs().filter((d) => (d.batch_id || d.id) === el.dataset.batch).map((d) => d.id)),
+  'unassign': async (el) => {
+    if (await updateDocs([el.dataset.id], { patient_id: null })) { closeAllSheets(); renderView(); toast('Đã trả về Hộp thư'); }
+  },
+  'delete-doc': async (el) => {
+    if (!confirm('Xoá vĩnh viễn ảnh này?')) return;
+    const d = docById(el.dataset.id);
+    const { error } = await sb.from('documents').delete().eq('id', d.id);
+    if (error) return toast(error.message);
+    const { data: still } = await sb.from('documents').select('id').eq('id', d.id).maybeSingle();
+    if (still) return toast('Chỉ người tải lên hoặc trưởng nhóm được xoá ảnh này');
+    await sb.storage.from('docs').remove([d.storage_path, d.thumb_path].filter(Boolean));
+    S.docs = S.docs.filter((x) => x.id !== d.id);
+    closeAllSheets(); renderView(); toast('Đã xoá ảnh');
+  },
+
+  // --- bệnh nhân ---
+  'new-patient': () => openPatientForm(),
+  'edit-patient': (el) => openPatientForm(patientById(el.dataset.id)),
+  'delete-patient': async (el) => {
+    const p = patientById(el.dataset.id);
+    if (!confirm(`Xoá hồ sơ ${p.full_name}? Các ảnh sẽ trả về Hộp thư.`)) return;
+    const { error } = await sb.from('patients').delete().eq('id', p.id);
+    if (error) return toast(error.message);
+    const { data: still } = await sb.from('patients').select('id').eq('id', p.id).maybeSingle();
+    if (still) return toast('Chỉ người tạo hồ sơ hoặc trưởng nhóm được xoá');
+    S.patients = S.patients.filter((x) => x.id !== p.id);
+    S.docs.forEach((d) => { if (d.patient_id === p.id) d.patient_id = null; });
+    closeAllSheets();
+    location.hash = '#/patients';
+    toast('Đã xoá hồ sơ');
+  },
+  'slideshow': (el) => startSlideshow(el.dataset.id),
+  'export': (el) => openExport(el.dataset.id),
+  'do-export': async (el) => {
+    const p = patientById(el.dataset.id);
+    const st = $('#ex-status');
+    const box = $('#ex-actions');
+    el.disabled = true;
+    try {
+      const file = await buildPptx(p, { summary: $('#ex-sum').checked, anon: $('#ex-anon').checked },
+        (i, n) => { st.textContent = `Đang chèn ảnh ${i}/${n}…`; });
+      st.innerHTML = `Đã tạo <b>${esc(file.name)}</b> (${(file.size / 1048576).toFixed(1)} MB).`;
+      const url = URL.createObjectURL(file);
+      const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+      box.innerHTML = `${canShare ? `<button class="btn primary" data-act="share-file">Lưu / Gửi file…</button>` : ''}
+        <a class="btn ${canShare ? '' : 'primary'}" href="${url}" download="${esc(file.name)}">Tải xuống</a>`;
+      box._file = file;
+    } catch (e) {
+      console.error(e);
+      st.textContent = 'Lỗi: ' + (e.message || e);
+      el.disabled = false;
+    }
+  },
+  'share-file': async (el) => {
+    const file = el.closest('#ex-actions')._file;
+    try { await navigator.share({ files: [file], title: file.name }); } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
+  },
+
+  // --- cài đặt ---
+  'copy': async (el) => {
+    try { await navigator.clipboard.writeText(el.dataset.text); toast('Đã sao chép'); } catch { prompt('Sao chép:', el.dataset.text); }
+  },
+  'share-join': async (el) => {
+    const text = `Mời tham gia nhóm "${S.team.name}" trên app Hồ sơ BN.\n1) Mở link, đăng ký tài khoản\n2) Nhập mã nhóm: ${S.team.join_code}\n${el.dataset.url}`;
+    if (navigator.share) { try { await navigator.share({ text }); } catch { /* huỷ */ } }
+    else { try { await navigator.clipboard.writeText(text); toast('Đã sao chép lời mời'); } catch { prompt('Sao chép:', text); } }
+  },
+  'regen-join': async () => {
+    if (!confirm('Đổi mã nhóm? Mã cũ sẽ không dùng được nữa (thành viên hiện tại không bị ảnh hưởng).')) return;
+    const { data, error } = await sb.rpc('regenerate_join_code', { t: S.team.id });
+    if (error) return toast(error.message);
+    S.team.join_code = data; renderView(); toast('Đã đổi mã nhóm');
+  },
+  'show-token': async () => {
+    if (S.secret) {
+      try { await navigator.clipboard.writeText(S.secret); toast('Đã sao chép mã cá nhân'); } catch { prompt('Mã cá nhân:', S.secret); }
+      return;
+    }
+    const { data } = await sb.from('user_secrets').select('ingest_token').eq('user_id', S.user.id).maybeSingle();
+    S.secret = data?.ingest_token || null;
+    if (!S.secret) { const r = await sb.rpc('regenerate_ingest_token'); S.secret = r.data || null; }
+    renderView();
+  },
+  'regen-token': async () => {
+    if (!confirm('Đổi mã cá nhân? Phím tắt đang dùng mã cũ sẽ ngừng hoạt động – cần dán mã mới vào Phím tắt.')) return;
+    const { data, error } = await sb.rpc('regenerate_ingest_token');
+    if (error) return toast(error.message);
+    S.secret = data; renderView(); toast('Đã tạo mã mới');
+  },
+  'remove-member': async (el) => {
+    if (!confirm(`Xoá ${who(el.dataset.uid)} khỏi nhóm?`)) return;
+    const { error } = await sb.from('team_members').delete().eq('team_id', S.team.id).eq('user_id', el.dataset.uid);
+    if (error) return toast(error.message);
+    S.members = S.members.filter((m) => m.user_id !== el.dataset.uid); renderView();
+  },
+  'leave-team': async () => {
+    if (!confirm(`Rời nhóm ${S.team.name}?`)) return;
+    const { error } = await sb.from('team_members').delete().eq('team_id', S.team.id).eq('user_id', S.user.id);
+    if (error) return toast(error.message);
+    await loadProfileAndTeams();
+    if (!S.team) return renderOnboarding();
+    await enterTeam(S.team);
+  },
+};
+
+const forms = {
+  async login(f) {
+    const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+    if (error) authError(viErr(error.message));
+  },
+  async signup(f) {
+    const { data, error } = await sb.auth.signUp({
+      email: f.email.value.trim(), password: f.password.value,
+      options: { data: { full_name: f.full_name.value.trim(), title: f.title.value.trim() }, emailRedirectTo: location.origin + location.pathname },
+    });
+    if (error) return authError(viErr(error.message));
+    if (!data.session) renderAuth('login', 'Đã tạo tài khoản. Mở email để xác nhận, rồi đăng nhập.');
+  },
+  async forgot(f) {
+    const { error } = await sb.auth.resetPasswordForEmail(f.email.value.trim(), { redirectTo: location.origin + location.pathname });
+    if (error) return authError(viErr(error.message));
+    renderAuth('login', 'Đã gửi email đặt lại mật khẩu.');
+  },
+  async recover(f) {
+    const { error } = await sb.auth.updateUser({ password: f.password.value });
+    if (error) return authError(viErr(error.message));
+    toast('Đã đổi mật khẩu');
+    S.recovering = false;
+    S.started = false;
+    history.replaceState(null, '', location.pathname);
+    const { data } = await sb.auth.getSession();
+    if (data.session) onSignedIn(data.session); else renderAuth();
+  },
+  async join(f) {
+    const { data, error } = await sb.rpc('join_team', { p_code: f.code.value.trim() });
+    if (error) return toast(error.message);
+    await loadProfileAndTeams();
+    S.team = S.teams.find((t) => t.id === data) || S.team;
+    closeAllSheets();
+    location.hash = '#/patients';
+    await enterTeam(S.team);
+    toast(`Đã vào nhóm ${S.team.name}`);
+  },
+  async 'create-team'(f) {
+    const { data, error } = await sb.rpc('create_team', { p_name: f.name.value.trim() });
+    if (error) return toast(error.message);
+    await loadProfileAndTeams();
+    S.team = S.teams.find((t) => t.id === data) || S.team;
+    location.hash = '#/patients';
+    await enterTeam(S.team);
+    toast(`Đã tạo nhóm ${S.team.name}`);
+  },
+  async profile(f) {
+    const patch = { full_name: f.full_name.value.trim(), title: f.title.value.trim() };
+    const { error } = await sb.from('profiles').update(patch).eq('id', S.user.id);
+    if (error) return toast(error.message);
+    Object.assign(S.profile, patch);
+    S.profiles[S.user.id] = { ...(S.profiles[S.user.id] || {}), ...patch, email: S.user.email };
+    toast('Đã lưu');
+  },
+  async 'team-name'(f) {
+    const name = f.name.value.trim();
+    const { error } = await sb.from('teams').update({ name }).eq('id', S.team.id);
+    if (error) return toast(error.message);
+    S.team.name = name; renderView(); toast('Đã đổi tên nhóm');
+  },
+  async doc(f) {
+    const ok = await updateDocs([f.dataset.id], {
+      exam_date: f.exam_date.value || null, body_part: f.body_part.value.trim() || null,
+      summary: f.summary.value.trim() || null, note: f.note.value.trim() || null,
+    });
+    if (ok) { closeSheet(f.closest('.sheet-wrap')); renderView(); toast('Đã lưu'); }
+  },
+  async patient(f) {
+    const by = f.birth_year.value.trim();
+    const row = {
+      full_name: f.full_name.value.trim().toUpperCase(),
+      birth_year: by ? parseInt(by, 10) : null,
+      gender: f.gender.value || null,
+      patient_code: f.patient_code.value.trim() || null,
+      diagnosis: f.diagnosis.value.trim() || null,
+      referring_hospital: f.referring_hospital.value.trim() || null,
+      notes: f.notes.value.trim() || null,
+    };
+    const wrap = f.closest('.sheet-wrap');
+    if (f.dataset.id) {
+      const { data, error } = await sb.from('patients').update(row).eq('id', f.dataset.id).select().maybeSingle();
+      if (error) return toast(error.message);
+      replacePatient(data); closeSheet(wrap); renderView(); toast('Đã lưu hồ sơ');
+      return;
+    }
+    const dup = S.patients.find((p) => norm(p.full_name) === norm(row.full_name) && (!row.birth_year || !p.birth_year || p.birth_year === row.birth_year));
+    if (dup && !confirm(`Đã có hồ sơ ${ptLabel(dup)}. Vẫn tạo hồ sơ mới?`)) return;
+    const { data, error } = await sb.from('patients').insert({ ...row, team_id: S.team.id, created_by: S.user.id }).select().single();
+    if (error) return toast(error.message);
+    replacePatient(data);
+    S.profiles[S.user.id] = S.profiles[S.user.id] || { id: S.user.id, full_name: S.profile.full_name, title: S.profile.title, email: S.user.email };
+    const cb = wrap._onCreated;
+    closeSheet(wrap);
+    toast(`Đã tạo hồ sơ ${data.full_name}`);
+    if (cb) cb(data); else location.hash = '#/p/' + data.id;
+    renderView();
+  },
+};
+
+const changes = {
+  'pick-files': (el) => {
+    const files = [...(el.files || [])];
+    if (!files.length) return;
+    const wrap = el.closest('.sheet-wrap');
+    const pid = wrap?._pid || '';
+    closeSheet(wrap);
+    openReview(files, pid);
+  },
+  'switch-team': async (el) => {
+    const t = S.teams.find((x) => x.id === el.value);
+    if (!t) return;
+    $('#view').innerHTML = '<div class="boot" style="min-height:40vh"><div class="spinner"></div></div>';
+    location.hash = '#/patients';
+    await enterTeam(t);
+    toast(`Đã chuyển sang ${t.name}`);
+  },
+};
+const inputs = {
+  'pt-search': (el) => { ptQuery = el.value; renderPatientList(); },
+  'pick-search': (el) => renderPickList(el.closest('.sheet-wrap'), el.value),
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = actions[el.dataset.act];
+  if (!fn) return;
+  if (el.tagName === 'A' && !el.getAttribute('href')?.startsWith('#/')) e.preventDefault();
+  Promise.resolve(fn(el, e)).catch((err) => { console.error(err); toast('Lỗi: ' + (err.message || err)); });
+});
+document.addEventListener('submit', (e) => {
+  const f = e.target.closest('form[data-form]');
+  if (!f) return;
+  e.preventDefault();
+  const btn = f.querySelector('button:not([type="button"])');
+  if (btn) btn.disabled = true;
+  Promise.resolve(forms[f.dataset.form]?.(f))
+    .catch((err) => { console.error(err); toast('Lỗi: ' + (err.message || err)); })
+    .finally(() => { if (btn && btn.isConnected) btn.disabled = false; });
+});
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-change]');
+  if (el) Promise.resolve(changes[el.dataset.change]?.(el)).catch((err) => toast('Lỗi: ' + (err.message || err)));
+});
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-input]');
+  if (el) inputs[el.dataset.input]?.(el);
+});
+document.addEventListener('visibilitychange', () => {
+  // quay lại app (vd sau khi chia sẻ từ Zalo) → tải lại dữ liệu mới
+  if (document.visibilityState === 'visible' && S.team && S.started && !R) {
+    loadTeamData().then(renderView).catch(() => {});
+  }
+});
+
+boot();
