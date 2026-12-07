@@ -15,7 +15,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
@@ -88,6 +88,7 @@ const I = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   ppt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8M8 13V9h2.5a1.5 1.5 0 0 1 0 3H8"/></svg>',
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>',
+  paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/><path d="M9 11h6M9 15h4"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 
@@ -725,9 +726,73 @@ function openUpload(pid = '') {
       <input type="file" accept="image/*" multiple class="vh" data-change="pick-files"></label>
     <label class="big-btn">${I.camera}<span>Chụp ảnh giấy tờ / phim</span>
       <input type="file" accept="image/*" capture="environment" class="vh" data-change="pick-files"></label>
+    <button type="button" class="big-btn" data-act="paste-clip" style="width:100%;border:0;text-align:left">${I.paste}
+      <span>Dán ảnh từ clipboard <span class="kbd">${IS_MAC ? '⌘V' : 'Ctrl+V'}</span></span></button>
     <p class="small muted" style="line-height:1.5">Mẹo: trong Zalo bấm giữ ảnh → <b>Lưu</b>, rồi chọn nhiều ảnh cùng lúc ở đây.
-      Bước sau anh chọn bệnh nhân và tích loại cho từng ảnh.</p>`);
+      Bước sau anh chọn bệnh nhân và tích loại cho từng ảnh.</p>
+    <p class="small muted" style="line-height:1.5;margin-top:8px"><b>Trên máy tính:</b> chụp vùng màn hình vào clipboard
+      (Mac <span class="kbd">⌘⌃⇧4</span> · Windows <span class="kbd">Win+Shift+S</span>), rồi bấm <span class="kbd">${IS_MAC ? '⌘V' : 'Ctrl+V'}</span>
+      ở bất kỳ đâu trong app. Cũng có thể kéo – thả file ảnh vào cửa sổ app.</p>`);
   w._pid = pid;
+  w._isUpload = true;
+}
+
+// ---------- Dán ảnh (clipboard) / kéo – thả ảnh ----------
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+let pasteSeq = 0;
+/** Đặt tên dễ hiểu cho ảnh dán (clipboard thường chỉ ghi "image.png") */
+function namePasted(f) {
+  const ext = ((f.type || 'image/png').split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '');
+  const t = new Date();
+  const stamp = `${t.getHours()}h${String(t.getMinutes()).padStart(2, '0')}`;
+  return new File([f], `anh-dan-${stamp}-${++pasteSeq}.${ext}`, { type: f.type || 'image/png', lastModified: Date.now() });
+}
+function imagesFromTransfer(dt) {
+  const out = [];
+  for (const it of dt?.items || []) {
+    if (it.kind === 'file' && /^image\//.test(it.type)) { const f = it.getAsFile(); if (f) out.push(f); }
+  }
+  if (!out.length) for (const f of dt?.files || []) if (isImage(f)) out.push(f);
+  return out;
+}
+/** Đưa ảnh vào màn Đánh dấu: thêm vào màn đang mở, hoặc mở màn mới */
+function addImages(files, { pasted = false, pid } = {}) {
+  if (!S.team || !S.started) return toast('Đăng nhập và vào nhóm trước khi thêm ảnh');
+  let imgs = files.filter(isImage);
+  if (!imgs.length) return toast('Không có ảnh để thêm');
+  if (pasted) imgs = imgs.map(namePasted);
+  if (R && !R.saving && R.wrap?.isConnected) {
+    const room = 40 - R.items.length;
+    if (room <= 0) return toast('Mỗi lần tối đa 40 ảnh');
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    R.items.push(...imgs.slice(0, room).map((f) => ({ id: uid(), f, url: URL.createObjectURL(f), type: '' })));
+    setSheetTitle(R.wrap, `Đánh dấu ${R.items.length} ảnh`);
+    renderReview();
+    R.wrap.querySelector('.rv-list')?.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return toast(`Đã thêm ${Math.min(imgs.length, room)} ảnh`);
+  }
+  const up = [...$('#sheets').children].find((w) => w._isUpload);
+  if (up) { pid = pid ?? up._pid; closeSheet(up); }
+  if (pid === undefined) pid = parseRoute().name === 'p' ? parseRoute().id : '';
+  openReview(imgs, pid);
+}
+/** Nút "Dán ảnh": đọc clipboard bằng Clipboard API (phải bấm trực tiếp) */
+async function pasteFromClipboard(pid) {
+  if (!navigator.clipboard?.read) return toast(`Trình duyệt chưa hỗ trợ nút này – bấm ${IS_MAC ? '⌘V' : 'Ctrl+V'} để dán`, 4000);
+  try {
+    const items = await navigator.clipboard.read();
+    const files = [];
+    for (const item of items) {
+      const type = item.types.find((t) => t.startsWith('image/'));
+      if (type) files.push(new File([await item.getType(type)], 'image.png', { type }));
+    }
+    if (!files.length) {
+      return toast(`Clipboard chưa có ảnh. Chụp vùng màn hình vào clipboard: ${IS_MAC ? '⌘⌃⇧4' : 'Win+Shift+S'}`, 4500);
+    }
+    addImages(files, { pasted: true, pid });
+  } catch (e) {
+    toast(e.name === 'NotAllowedError' ? `Trình duyệt chưa cho đọc clipboard – bấm ${IS_MAC ? '⌘V' : 'Ctrl+V'} để dán` : 'Không đọc được clipboard: ' + (e.message || e), 4500);
+  }
 }
 
 function openReview(files, pid = '') {
@@ -754,6 +819,10 @@ function renderReview() {
         ${p ? `<button type="button" class="icon-btn" data-act="review-clear" aria-label="Bỏ chọn bệnh nhân">${I.close}</button>` : ''}</div>
       ${!p ? `<button type="button" class="btn sm scan-btn" style="margin-top:8px" data-act="review-scan">${I.scan} Quét họ tên / PID từ ảnh để tạo BN</button>` : ''}</div>
     <div class="field"><span class="lbl">Đánh dấu tất cả là</span>${typeChips('tick-all', 'all', allType)}</div>
+    <div class="rv-add">
+      <label class="btn sm">${I.plus} Thêm ảnh<input type="file" accept="image/*" multiple class="vh" data-change="rv-more"></label>
+      <button type="button" class="btn sm" data-act="paste-clip">${I.paste} Dán ảnh <span class="kbd">${IS_MAC ? '⌘V' : 'Ctrl+V'}</span></button>
+    </div>
     <div class="rv-list">${R.items.map((it, i) => `<div class="rv-item">
         <div class="rv-img"><button type="button" class="rv-zoom" data-act="rv-zoom" data-rid="${it.id}" aria-label="Xem lớn"><img src="${it.url}" alt=""></button>
           <span class="rv-no">${i + 1}</span>
@@ -1454,6 +1523,7 @@ const actions = {
     renderView();
     toast(filled ? `Đã điền kết luận cho ${filled}/${list.length} ảnh – chạm ảnh để kiểm tra lại` : 'Không thấy mục “Kết luận” trên các ảnh', 4000);
   },
+  'paste-clip': (el) => pasteFromClipboard(el.closest('.sheet-wrap')?._pid),
   'review-clear': () => { if (R) { R.date = $('#rv-date', R.wrap)?.value || R.date; R.pid = ''; renderReview(); } },
   'review-save': (el) => { el.disabled = true; return saveReview(); },
 
@@ -1704,6 +1774,7 @@ const forms = {
 };
 
 const changes = {
+  'rv-more': (el) => { const files = [...(el.files || [])]; el.value = ''; if (files.length) addImages(files); },
   'auto-concl': (el) => LS.set('hoso-auto-concl', el.checked),
   'form-scan': async (el) => {
     const file = el.files?.[0];
@@ -1775,6 +1846,25 @@ document.addEventListener('input', (e) => {
   const el = e.target.closest('[data-input]');
   if (el) inputs[el.dataset.input]?.(el);
 });
+document.addEventListener('paste', (e) => {
+  const files = imagesFromTransfer(e.clipboardData);
+  if (!files.length) return;                       // dán chữ → để trình duyệt xử lý bình thường
+  e.preventDefault();
+  addImages(files, { pasted: true });
+});
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragenter', (e) => { if (!hasFiles(e) || !S.team) return; dragDepth++; document.body.classList.add('dropping'); });
+document.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('dropping'); });
+document.addEventListener('dragover', (e) => { if (hasFiles(e) && S.team) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0; document.body.classList.remove('dropping');
+  const files = imagesFromTransfer(e.dataTransfer);
+  if (files.length) addImages(files); else toast('Chỉ nhận tệp ảnh');
+});
+
 document.addEventListener('visibilitychange', () => {
   // quay lại app (vd sau khi chia sẻ từ Zalo) → tải lại dữ liệu mới
   if (document.visibilityState === 'visible' && S.team && S.started && !R) {

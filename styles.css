@@ -408,3 +408,17 @@ label.scan-btn { position: relative; margin-bottom: 12px; }
 .banner.info { background: var(--primary-soft); color: var(--primary); }
 .ocr-pre { white-space: pre-wrap; font-size: 12px; line-height: 1.45; background: var(--bg); padding: 8px; border-radius: 8px; max-height: 200px; overflow: auto; margin: 6px 0 0; user-select: text; -webkit-user-select: text; }
 .check .small { line-height: 1.45; }
+
+/* ---------- Bản 2.4: dán ảnh / kéo-thả ---------- */
+.kbd {
+  display: inline-block; font: 600 12px/1 ui-monospace, "SF Mono", Menlo, monospace; padding: 3px 6px;
+  border: 1px solid #C9D3D8; border-bottom-width: 2px; border-radius: 6px; background: #fff; color: var(--ink-2); vertical-align: 1px;
+}
+.big-btn .kbd { margin-left: 6px; }
+.rv-add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.rv-add .btn { position: relative; }
+body.dropping::after {
+  content: "Thả ảnh vào đây để thêm"; position: fixed; inset: 12px; z-index: 200; border: 3px dashed var(--primary-2);
+  border-radius: 20px; background: rgba(227, 240, 242, .88); display: grid; place-items: center;
+  font-size: 22px; font-weight: 700; color: var(--primary); pointer-events: none;
+}
