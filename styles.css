@@ -318,10 +318,14 @@ details.howto li { margin-bottom: 6px; }
 }
 .show-top h3 { flex: 1; font-size: 17px; font-weight: 600; min-width: 0; }
 .show-top .icon-btn { background: rgba(255, 255, 255, .14); color: #fff; }
-.show-body { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 0 16px; }
-.show-img { flex: 1; min-width: 0; display: grid; place-items: center; }
-.show-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.show-side { width: 300px; flex: none; overflow: auto; font-size: 15px; line-height: 1.5; color: #D7E2E6; padding-top: 6px; }
+.show-body { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 0 16px 4px; }
+.show-img { flex: 1; min-width: 0; min-height: 0; position: relative; }
+.show-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.show-side { width: 420px; flex: none; overflow: auto; color: #E6EEF0; padding: 14px 18px; background: rgba(255, 255, 255, .07); border-radius: 14px; align-self: flex-start; max-height: 100%; }
+.show-side h4 { color: #7FD1DD; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 8px; }
+.show-side h4 + .concl, .show-side h4 + .note { margin-bottom: 14px; }
+.show-side .concl { font-size: 24px; line-height: 1.45; font-weight: 600; white-space: pre-wrap; }
+.show-side .note { font-size: 17px; line-height: 1.5; color: #FCD34D; white-space: pre-wrap; }
 .show-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 10px 16px calc(var(--safe-b) + 12px); font-size: 14px; color: #9FB3BA;
@@ -332,7 +336,9 @@ details.howto li { margin-bottom: 6px; }
 .show-title p { color: #B8CBD1; font-size: 18px; line-height: 1.6; }
 @media (max-width: 700px) {
   .show-body { flex-direction: column; }
-  .show-side { width: auto; max-height: 26vh; }
+  .show-img { min-height: 40vh; }
+  .show-side { width: auto; max-height: 34vh; }
+  .show-side .concl { font-size: 19px; }
 }
 
 /* ---------- Bản 2: nút tích loại ảnh & màn đánh dấu ---------- */
@@ -397,3 +403,8 @@ label.scan-btn { position: relative; margin-bottom: 12px; }
 .show-text h4 { color: #7FD1DD; font-size: 14px; text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 8px; }
 .show-text .para { font-size: 19px; line-height: 1.6; white-space: pre-wrap; color: #E6EEF0; }
 .show-text .para.big { font-size: 24px; font-weight: 700; }
+
+/* ---------- Bản 2.3: tự đọc kết luận ---------- */
+.banner.info { background: var(--primary-soft); color: var(--primary); }
+.ocr-pre { white-space: pre-wrap; font-size: 12px; line-height: 1.45; background: var(--bg); padding: 8px; border-radius: 8px; max-height: 200px; overflow: auto; margin: 6px 0 0; user-select: text; -webkit-user-select: text; }
+.check .small { line-height: 1.45; }

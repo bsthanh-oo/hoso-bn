@@ -157,6 +157,66 @@ export function parsePatientText(text) {
 }
 
 // ---------------------------------------------------------------------
+//  Tách đoạn "KẾT LUẬN" trên phiếu kết quả / GPB / biên bản hội chẩn
+// ---------------------------------------------------------------------
+// Nhãn ở đầu dòng (có thể đánh số "4." / "IV."), hoặc ở giữa dòng nhưng có dấu ":"
+const CONCL_HEAD = /^(?:[IVX0-9]{1,4}\s*[.)\-:]\s*)?(?:\*\s*)?(?:KET\s*LUAN|CONCLUSIONS?|IMPRESSIONS?)\b/;
+const CONCL_ANY = /(?:KET\s*LUAN|CONCLUSIONS?|IMPRESSIONS?)\b[^:：]{0,45}[:：]/g;
+const CONCL_TAIL = /^(?:\s*(?:HOI\s*CHAN|CHUNG|CUOI\s*CUNG|CUA\s*HOI\s*DONG|CHAN\s*DOAN|GIAI\s*PHAU\s*BENH|GPB|MO\s*BENH\s*HOC))*\s*(?:\([^)]{0,60}\))?\s*[:：.\-–]*\s*/;
+const CONCL_STOP = new RegExp([
+  '^(?:DE\\s*NGHI|KIEN\\s*NGHI|Y\\s*KIEN|LOI\\s*DAN|HUONG\\s*(?:DIEU\\s*TRI|XU\\s*TRI|XU\\s*LY)|XU\\s*TRI|CHI\\s*DINH|RECOMMEND)',
+  '^(?:BAC\\s*S[IY]|BS\\b|THS\\b|TS\\b|PGS\\b|GS\\b|KTV|KY\\s*THUAT\\s*VIEN|NGUOI\\s*(?:DOC|THUC\\s*HIEN|KY|LAP|VIET|BAO\\s*CAO)|TRUONG\\s*(?:KHOA|PHONG)|THU\\s*KY|CHU\\s*(?:TRI|TOA|TICH)|KY\\s*(?:TEN|DUYET)|XAC\\s*NHAN|DUYET)',
+  '^NGAY\\s*(?:\\d|\\.|…|THANG)', '^[A-Z ]{2,30},\\s*NGAY\\b', '^(?:GIO|THOI\\s*GIAN)\\s*(?:KY|IN|TRA)', '^TRANG\\s*\\d',
+].join('|'));
+const DOTS_ONLY = /^[\s.…_\-–—=*|:]+$/;
+
+/** Trả về đoạn kết luận (đã làm sạch, ≤ 700 ký tự) hoặc null */
+export function extractConclusion(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.replace(/[|]/g, ' ').replace(/\s+/g, ' ').trim());
+  let best = null;
+  for (let i = 0; i < lines.length; i++) {
+    const { out, map } = normMap(lines[i]);
+    let start = -1;
+    const head = CONCL_HEAD.exec(out);
+    if (head) start = head.index + head[0].length;
+    else {
+      let m, last = null;
+      CONCL_ANY.lastIndex = 0;
+      while ((m = CONCL_ANY.exec(out))) last = m;
+      if (last) start = last.index + last[0].length - 1;   // ngay trước dấu ":"
+    }
+    if (start < 0) continue;
+    // phần còn lại của dòng nhãn, bỏ đuôi "hội chẩn / (chẩn đoán GPB)" và dấu ":"
+    const restN = out.slice(start);
+    const tail = CONCL_TAIL.exec(restN);
+    const cut = start + (tail ? tail[0].length : 0);
+    const parts = [lines[i].slice(map[cut] ?? lines[i].length).trim()];
+    for (let k = i + 1; k < lines.length && parts.join(' ').length < 700; k++) {
+      const ln = lines[k];
+      if (!ln) { if (parts.join('').trim()) break; else continue; }
+      const n = normMap(ln).out.trim();
+      if (DOTS_ONLY.test(ln)) { if (parts.join('').trim()) break; else continue; }
+      if (CONCL_STOP.test(n) || CONCL_HEAD.test(n)) break;
+      parts.push(ln);
+    }
+    // nối các dòng bị ngắt; giữ xuống dòng trước gạch đầu dòng / đánh số
+    let val = '';
+    for (const p of parts) {
+      if (!p) continue;
+      if (!val) val = p;
+      else if (/^(?:[-+•*–]|\d{1,2}[.)])\s*/.test(p)) val += '\n' + p;
+      else val += ' ' + p;
+    }
+    val = val.replace(/\.{3,}|…+|_{3,}/g, ' ').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim()
+      .replace(/^[:：.\s]+/, '').trim();
+    if (!/\n[-+•*–]/.test(val)) val = val.replace(/^[-–]\s*/, '');   // 1 ý: bỏ gạch đầu; nhiều ý: giữ dạng danh sách
+    if (val.length > 700) val = val.slice(0, 700).replace(/\s+\S*$/, '') + '…';
+    if (val.replace(/[^\p{L}]/gu, '').length >= 4) best = val;     // nhiều chỗ "Kết luận" → lấy chỗ sau cùng
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------
 //  Đọc chữ bằng Tesseract.js (tải thư viện + dữ liệu tiếng Việt lần đầu,
 //  sau đó trình duyệt tự lưu lại)
 // ---------------------------------------------------------------------
@@ -209,19 +269,30 @@ async function toCanvas(src) {
 
 /**
  * Đọc chữ trên ảnh (URL / blob URL). onProgress(phần trăm 0–100, mô tả).
- * @returns {Promise<{text: string, fields: object}>}
+ * Các lần gọi được xếp hàng, chạy lần lượt (an toàn khi vừa đọc nền vừa quét).
+ * @returns {Promise<{text: string, fields: object, conclusion: string|null}>}
  */
-export async function scanImage(src, onProgress = () => {}) {
+let queue = Promise.resolve();
+export function scanImage(src, onProgress = () => {}) {
+  const run = queue.then(() => scanOne(src, onProgress));
+  queue = run.catch(() => {});
+  return run;
+}
+async function scanOne(src, onProgress) {
   onProg = (m) => {
     const p = Math.round((m.progress || 0) * 100);
     if (m.status === 'recognizing text') onProgress(p, `Đang đọc chữ… ${p}%`);
     else if (/load|initializ/i.test(m.status || '')) onProgress(null, 'Đang chuẩn bị công cụ đọc chữ (lần đầu ~5 MB)…');
   };
   onProgress(null, 'Đang chuẩn bị…');
-  const worker = await getWorker();
-  const canvas = await toCanvas(src);
-  const { data } = await worker.recognize(canvas);
-  scheduleIdle();
-  onProg = null;
-  return { text: data.text || '', fields: parsePatientText(data.text || '') };
+  try {
+    const worker = await getWorker();
+    const canvas = await toCanvas(src);
+    const { data } = await worker.recognize(canvas);
+    const text = data.text || '';
+    return { text, fields: parsePatientText(text), conclusion: extractConclusion(text) };
+  } finally {
+    scheduleIdle();
+    onProg = null;
+  }
 }

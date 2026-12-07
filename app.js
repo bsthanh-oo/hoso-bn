@@ -15,7 +15,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
@@ -100,6 +100,32 @@ const S = {
 };
 let sb = null;
 let R = null;               // màn đánh dấu ảnh đang mở
+
+// ---------- Tự đọc "Kết luận" trên ảnh (đọc chữ ngay trên máy) ----------
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* bỏ qua */ } },
+};
+const ocrTried = new Set(LS.get('hoso-ocr-tried', []));
+function markTried(id) { ocrTried.add(id); LS.set('hoso-ocr-tried', [...ocrTried].slice(-3000)); }
+/** Ảnh cần đọc kết luận: chưa có kết luận, không phải ảnh lâm sàng, chưa từng thử đọc trên máy này */
+const needsConclusion = (d) => !d.summary && kindOf(d) !== 'lam_sang' && !ocrTried.has(d.id);
+/** Đọc 1 ảnh, nếu thấy "Kết luận" và ảnh chưa có kết luận thì lưu vào. Trả về đoạn kết luận hoặc null */
+async function autoConclusion(doc, src) {
+  const own = !src;
+  try {
+    if (own) src = await blobUrlFromPath(doc.storage_path);
+    const { conclusion } = await scanImage(src);
+    markTried(doc.id);
+    const cur = docById(doc.id);
+    if (conclusion && cur && !cur.summary) {
+      if (await updateDocs([doc.id], { summary: conclusion })) return conclusion;
+    }
+    return null;
+  } finally {
+    if (own && src) URL.revokeObjectURL(src);
+  }
+}
 
 const configured = CONFIG.SUPABASE_URL && !/YOUR-PROJECT/.test(CONFIG.SUPABASE_URL) &&
   CONFIG.SUPABASE_KEY && !/YOUR-/.test(CONFIG.SUPABASE_KEY);
@@ -547,6 +573,9 @@ function renderPatient(id) {
       <button class="btn primary" data-act="export" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
     </div>
   </div>`;
+  const pend = docs.filter(needsConclusion);
+  if (pend.length) html += `<div class="banner info" id="concl-banner"><span class="grow">${pend.length} ảnh chưa có kết luận</span>
+    <button class="btn sm" data-act="read-concl-all" data-id="${p.id}">${I.scan} Tự đọc từ ảnh</button></div>`;
   if (!docs.length) html += `<div class="empty">${I.folder}<h3>Chưa có ảnh</h3><p>Bấm “Thêm ảnh”, hoặc xếp ảnh từ Hộp thư.</p></div>`;
   for (const t of TYPES) {
     const list = docs.filter((d) => kindOf(d) === t.k);
@@ -731,7 +760,9 @@ function renderReview() {
           <button type="button" class="rv-x" data-act="rv-remove" data-rid="${it.id}" aria-label="Bỏ ảnh này">${I.close}</button></div>
         <div class="grow">${typeChips('tick', it.id, it.type)}</div>
       </div>`).join('')}</div>
-    <label class="field" style="margin-top:14px"><span>Ngày chụp / kết quả <span class="muted">(tuỳ chọn, áp cho tất cả)</span></span>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="rv-auto" data-change="auto-concl" ${LS.get('hoso-auto-concl', true) ? 'checked' : ''}>
+      <span class="small">Tự đọc phần <b>“Kết luận”</b> trên ảnh và điền sẵn <span class="muted">(phiếu kết quả, GPB, biên bản; đọc trên máy, miễn phí)</span></span></label>
+    <label class="field" style="margin-top:6px"><span>Ngày chụp / kết quả <span class="muted">(tuỳ chọn, áp cho tất cả)</span></span>
       <input type="date" class="input" id="rv-date" value="${esc(R.date || '')}"></label>
     ${unmarked ? `<p class="small" style="color:var(--warn);margin-bottom:10px">${unmarked} ảnh chưa tích loại – sẽ nằm ở mục “Chưa phân loại”.</p>` : ''}
     <button class="btn primary block" data-act="review-save" ${R.items.length ? '' : 'disabled'}>Lưu ${R.items.length} ảnh${p ? ' vào ' + esc(p.full_name) : ' vào Hộp thư'}</button>`;
@@ -774,6 +805,7 @@ async function pool(items, n, fn) {
 async function saveReview() {
   const rv = R;
   rv.saving = true;
+  rv.autoConcl = $('#rv-auto', rv.wrap)?.checked ?? false;
   rv.date = $('#rv-date', rv.wrap)?.value || '';
   const p = rv.pid ? patientById(rv.pid) : null;
   const batch = 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
@@ -808,7 +840,6 @@ async function saveReview() {
       setSt(it, 'Lỗi: ' + (e.message || e));
     }
   });
-  rv.items.forEach((it) => setTimeout(() => URL.revokeObjectURL(it.url), 5000));
   if (R === rv) R = null;
   renderView();
   setSheetTitle(rv.wrap, ok === rv.items.length ? 'Đã lưu xong' : 'Có ảnh bị lỗi');
@@ -817,6 +848,27 @@ async function saveReview() {
     note.innerHTML = `Đã lưu <b>${ok}/${rv.items.length}</b> ảnh ${p ? 'vào hồ sơ <b>' + esc(p.full_name) + '</b>' : 'vào <b>Hộp thư</b>'}.`;
     note.insertAdjacentHTML('afterend', `<div class="btn-row" style="margin-top:12px">
       <button class="btn primary" data-act="go" data-href="${p ? '#/p/' + p.id : '#/inbox'}" data-close="1">${p ? 'Mở hồ sơ' : 'Xem Hộp thư'}</button></div>`);
+  }
+  // Đọc "Kết luận" lần lượt (chạy nền, có thể đóng bảng này)
+  const toRead = rv.autoConcl ? rv.items.filter((it) => docById(it.id) && needsConclusion(docById(it.id))) : [];
+  let filled = 0;
+  for (const it of toRead) {
+    setSt(it, '✓ Đã lưu · đang đọc kết luận…');
+    try {
+      const c = await autoConclusion(docById(it.id), it.url);
+      if (c) filled++;
+      setSt(it, c ? `✓ Đã lưu · KL: ${c.replace(/\s+/g, ' ').slice(0, 60)}${c.length > 60 ? '…' : ''}` : '✓ Đã lưu · không thấy “Kết luận”');
+    } catch (e) {
+      console.warn(e);
+      setSt(it, '✓ Đã lưu · không đọc được chữ');
+    }
+  }
+  rv.items.forEach((it) => setTimeout(() => URL.revokeObjectURL(it.url), 3000));
+  if (toRead.length) {
+    renderView();
+    const msg = filled ? `Đã tự điền kết luận cho ${filled}/${toRead.length} ảnh – chạm từng ảnh để kiểm tra lại.` : 'Không thấy mục “Kết luận” trên các ảnh vừa thêm.';
+    const n2 = rv.wrap.querySelector('#prog-note');
+    if (n2 && rv.wrap.isConnected) n2.insertAdjacentHTML('beforeend', `<br>${esc(msg)}`); else toast(msg, 4000);
   }
 }
 
@@ -963,7 +1015,10 @@ function openDoc(id) {
         <label class="field"><span>Ngày chụp / KQ</span><input class="input" type="date" name="exam_date" value="${esc(d.exam_date || '')}"></label>
         <label class="field"><span>Vị trí</span><input class="input" name="body_part" value="${esc(d.body_part || '')}" placeholder="VD: Đùi trái"></label>
       </div>
-      <label class="field"><span>Kết luận <span class="muted">(hiện trên slide)</span></span><textarea class="input" name="summary">${esc(d.summary || '')}</textarea></label>
+      <div class="field"><div class="row" style="margin-bottom:5px"><span class="lbl grow" style="margin:0">Kết luận <span class="muted">(hiện trên slide)</span></span>
+        <button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}">${I.scan} Đọc từ ảnh</button></div>
+        <textarea class="input" name="summary" style="min-height:96px">${esc(d.summary || '')}</textarea>
+        <div id="concl-st" class="small muted" style="margin-top:4px"></div></div>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="note" style="min-height:60px">${esc(d.note || '')}</textarea></label>
       <button class="btn primary block">Lưu</button>
     </form>
@@ -1021,7 +1076,8 @@ async function startSlideshow(pid) {
     const u = S.urls.get(d.storage_path)?.url || '';
     el.innerHTML = `<div class="show-top"><h3 class="ellipsis">${esc(slideCaption(d))}</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
       <div class="show-body"><div class="show-img"><img src="${esc(u)}" alt=""></div>
-        ${d.summary || d.note ? `<div class="show-side">${esc(d.summary || '')}${d.note ? `<p style="margin-top:10px;color:#FCD34D">${esc(d.note)}</p>` : ''}</div>` : ''}</div>
+        ${d.summary || d.note ? `<div class="show-side">${d.summary ? `<h4>Kết luận</h4><div class="concl">${esc(d.summary)}</div>` : ''}
+          ${d.note ? `<h4>Ghi chú</h4><div class="note">${esc(d.note)}</div>` : ''}</div>` : ''}</div>
       <div class="show-foot"><button class="btn sm" data-show="prev">‹ Trước</button><span>${i + 1} / ${total}</span>
         <button class="btn sm" data-show="next" ${i >= last ? 'disabled' : ''}>Tiếp ›</button></div>`;
   };
@@ -1179,12 +1235,35 @@ async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = 
     const t = typeOf(kindOf(d));
     s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.14, h: 7.5, fill: { color: t.c.slice(1) }, line: { color: t.c.slice(1) } });
     s.addText(slideCaption(d), { x: 0.4, y: 0.2, w: 12.5, h: 0.6, fontSize: 22, bold: true, color: DARK, fontFace: F });
-    const side = [d.summary, d.note && `Ghi chú: ${d.note}`].filter(Boolean).join('\n\n');
-    const box = side ? { x: 0.4, y: 0.95, w: 8.7, h: 6.25 } : { x: 0.4, y: 0.95, w: 12.5, h: 6.25 };
+    const concl = (d.summary || '').trim();
+    const note = (d.note || '').trim();
+    const hasSide = !!(concl || note);
+    // Có kết luận: ảnh bên trái, khung KẾT LUẬN rộng bên phải, chữ to nhất vừa khung (28 → 12pt)
+    const box = hasSide ? { x: 0.4, y: 0.95, w: 7.3, h: 6.25 } : { x: 0.4, y: 0.95, w: 12.5, h: 6.25 };
     s.addImage({ data: img.dataUrl, ...fitBox(img.w, img.h, box) });
-    if (side) {
-      s.addText(side, { x: 9.3, y: 0.95, w: 3.6, h: 6.25, fontSize: 14, color: '1F2D33', fontFace: F, valign: 'top', fill: { color: 'F1F5F7' }, margin: 10 });
-      s.addNotes(side);
+    if (hasSide) {
+      const PX = 7.95, PW = 4.95, IX = PX + 0.25, IW = PW - 0.5;
+      s.addShape(pptx.ShapeType.roundRect, { x: PX, y: 0.95, w: PW, h: 6.25, rectRadius: 0.12, fill: { color: 'F1F5F7' }, line: { color: 'DCE4E8', width: 0.75 } });
+      let y = 1.15;
+      const bottom = 7.0;
+      let noteH = 0, noteSz = 0;
+      if (note) {
+        noteSz = bestFont(note, IW, 1.6, [18, 16, 14, 13, 12]);
+        noteH = Math.min(1.8, textHeight(note, noteSz, IW) + 0.1);
+      }
+      if (concl) {
+        s.addText('KẾT LUẬN', { x: IX, y, w: IW, h: 0.35, fontSize: 13, bold: true, color: TEAL, fontFace: F, charSpacing: 1, margin: 0 });
+        y += 0.42;
+        const avail = bottom - y - (note ? noteH + 0.55 : 0);
+        const sz = bestFont(concl, IW, avail, [28, 26, 24, 22, 20, 18, 16, 14, 12]);
+        s.addText(concl, { x: IX, y, w: IW, h: avail, fontSize: sz, color: DARK, bold: sz >= 20, fontFace: F, valign: 'top', margin: 0, paraSpaceAfter: 4 });
+        y += Math.min(avail, textHeight(concl, sz, IW) * (sz >= 20 ? 1.08 : 1)) + 0.25;
+      }
+      if (note) {
+        s.addText('GHI CHÚ', { x: IX, y, w: IW, h: 0.3, fontSize: 11, bold: true, color: GREY, fontFace: F, charSpacing: 1, margin: 0 });
+        s.addText(note, { x: IX, y: y + 0.32, w: IW, h: Math.max(noteH, bottom - y - 0.32), fontSize: noteSz, italic: true, color: '4A5A63', fontFace: F, valign: 'top', margin: 0 });
+      }
+      s.addNotes([concl && `Kết luận: ${concl}`, note && `Ghi chú: ${note}`].filter(Boolean).join('\n\n'));
     }
     s.addText(anon ? initials(p.full_name) : p.full_name, { x: 0.4, y: 7.1, w: 12.5, h: 0.3, fontSize: 10, color: '7D8B93', fontFace: F });
   }
@@ -1336,6 +1415,45 @@ const actions = {
     });
   },
   'zoom-src': (el) => openLightbox(el.dataset.src),
+  'doc-read-concl': async (el) => {
+    const d = docById(el.dataset.id);
+    const form = el.closest('.sheet-wrap').querySelector('form[data-form="doc"]');
+    const st = form.querySelector('#concl-st');
+    el.disabled = true;
+    let src;
+    try {
+      src = await blobUrlFromPath(d.storage_path);
+      const { conclusion, text } = await scanImage(src, (pct, msg) => { st.textContent = msg; });
+      markTried(d.id);
+      if (!conclusion) {
+        st.innerHTML = `Không tìm thấy chữ “Kết luận” trên ảnh.${text.trim() ? `<details><summary>Chữ đọc được</summary><pre class="ocr-pre">${esc(text.trim())}</pre></details>` : ''}`;
+        return;
+      }
+      if (form.summary.value.trim() && form.summary.value.trim() !== conclusion && !confirm('Thay kết luận đang có bằng đoạn vừa đọc được?')) { st.textContent = ''; return; }
+      form.summary.value = conclusion;
+      st.innerHTML = '<span style="color:var(--ok)">Đã điền từ ảnh – kiểm tra lại rồi bấm <b>Lưu</b>.</span>';
+    } catch (e) {
+      st.textContent = 'Lỗi đọc chữ: ' + (e.message || e);
+    } finally {
+      el.disabled = false;
+      if (src) URL.revokeObjectURL(src);
+    }
+  },
+  'read-concl-all': async (el) => {
+    const list = docsOf(el.dataset.id).filter(needsConclusion);
+    const banner = el.closest('#concl-banner');
+    const label = banner?.querySelector('.grow');
+    el.disabled = true;
+    let filled = 0, k = 0;
+    for (const d of list) {
+      k++;
+      const lb = $('#concl-banner .grow');
+      if (lb) lb.textContent = `Đang đọc ảnh ${k}/${list.length}…`; else if (label) label.textContent = `Đang đọc ảnh ${k}/${list.length}…`;
+      try { if (await autoConclusion(d)) filled++; } catch (e) { console.warn(e); markTried(d.id); }
+    }
+    renderView();
+    toast(filled ? `Đã điền kết luận cho ${filled}/${list.length} ảnh – chạm ảnh để kiểm tra lại` : 'Không thấy mục “Kết luận” trên các ảnh', 4000);
+  },
   'review-clear': () => { if (R) { R.date = $('#rv-date', R.wrap)?.value || R.date; R.pid = ''; renderReview(); } },
   'review-save': (el) => { el.disabled = true; return saveReview(); },
 
@@ -1586,6 +1704,7 @@ const forms = {
 };
 
 const changes = {
+  'auto-concl': (el) => LS.set('hoso-auto-concl', el.checked),
   'form-scan': async (el) => {
     const file = el.files?.[0];
     if (!file) return;
