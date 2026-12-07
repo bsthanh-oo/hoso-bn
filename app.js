@@ -6,6 +6,7 @@
 // =====================================================================
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG as RAW_CONFIG } from './config.js';
+import { scanImage } from './ocr.js';
 
 // Chấp nhận cả khi dán nhầm đuôi /rest/v1/ hoặc dấu / cuối
 const CONFIG = {
@@ -14,7 +15,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
@@ -85,6 +86,7 @@ const I = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   ppt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8M8 13V9h2.5a1.5 1.5 0 0 1 0 3H8"/></svg>',
+  scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 
@@ -200,6 +202,16 @@ const who = (userId) => {
   return p ? (p.title ? p.title + ' ' : '') + (p.full_name || p.email || '') : 'Thành viên';
 };
 const ptLabel = (p) => p ? `${p.full_name}${p.birth_year ? ' (' + p.birth_year + ')' : ''}` : '';
+const normCode = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const birthText = (p) => (p?.birth_date ? fmtDate(p.birth_date) : (p?.birth_year ? String(p.birth_year) : ''));
+/** Hồ sơ có sẵn khớp với thông tin quét được: trùng PID, hoặc trùng tên + năm sinh */
+function findExisting(f) {
+  const code = normCode(f.patient_code);
+  const nk = norm(f.full_name);
+  return S.patients.filter((p) =>
+    (code.length >= 4 && normCode(p.patient_code) === code) ||
+    (nk && norm(p.full_name) === nk && (!f.birth_year || !p.birth_year || p.birth_year === f.birth_year)));
+}
 function sortForSlides(docs) {
   const order = Object.fromEntries(TYPES.map((t, i) => [t.k, i]));
   return [...docs].sort((a, b) =>
@@ -471,7 +483,7 @@ function renderPatientList() {
   const box = $('#pt-list');
   if (!box) return;
   const q = norm(ptQuery);
-  const list = S.patients.filter((p) => !q || norm([p.full_name, p.birth_year, p.patient_code, p.diagnosis, p.referring_hospital].join(' ')).includes(q));
+  const list = S.patients.filter((p) => !q || norm([p.full_name, p.birth_year, birthText(p), p.patient_code, p.diagnosis, p.referring_hospital].join(' ')).includes(q));
   if (!list.length) {
     box.innerHTML = `<div class="empty">${I.users}<h3>${S.patients.length ? 'Không tìm thấy' : 'Chưa có bệnh nhân'}</h3>
       <p>${S.patients.length ? 'Thử từ khoá khác.' : 'Bấm <b>+</b> để thêm ảnh hồ sơ và tạo bệnh nhân.'}</p></div>`;
@@ -481,7 +493,7 @@ function renderPatientList() {
     const docs = docsOf(p.id);
     const counts = {};
     for (const d of docs) counts[kindOf(d)] = (counts[kindOf(d)] || 0) + 1;
-    const meta = [p.birth_year, p.gender, p.patient_code && 'Mã ' + p.patient_code].filter(Boolean).join(' · ');
+    const meta = [birthText(p), p.gender, p.patient_code && 'PID ' + p.patient_code].filter(Boolean).join(' · ');
     return `<a class="pt-row" href="#/p/${p.id}">
       <div class="avatar">${esc(avatarText(p.full_name))}</div>
       <div class="grow">
@@ -505,7 +517,7 @@ function renderPatient(id) {
   }
   setTop(p.full_name, [p.birth_year, p.gender].filter(Boolean).join(' · '), '#/patients');
   const docs = sortForSlides(docsOf(p.id));
-  const kv = [['Năm sinh', p.birth_year], ['Giới', p.gender], ['Mã BN', p.patient_code],
+  const kv = [[p.birth_date ? 'Ngày sinh' : 'Năm sinh', birthText(p)], ['Giới', p.gender], ['Mã BN / PID', p.patient_code],
     ['Chẩn đoán', p.diagnosis], ['Nơi chuyển', p.referring_hospital], ['Ghi chú', p.notes]].filter(([, v]) => v);
   let html = `<div class="card pt-head">
     <div class="row"><div class="avatar">${esc(avatarText(p.full_name))}</div>
@@ -694,7 +706,8 @@ function renderReview() {
       <div class="row"><button type="button" class="pick-btn grow" data-act="review-pick">
         ${p ? `<div class="avatar sm">${esc(avatarText(p.full_name))}</div><span class="grow bold">${esc(ptLabel(p))}</span>`
             : `<span class="grow muted">Chọn bệnh nhân… <span class="xs">(bỏ trống → ảnh vào Hộp thư)</span></span>`}${I.chev}</button>
-        ${p ? `<button type="button" class="icon-btn" data-act="review-clear" aria-label="Bỏ chọn bệnh nhân">${I.close}</button>` : ''}</div></div>
+        ${p ? `<button type="button" class="icon-btn" data-act="review-clear" aria-label="Bỏ chọn bệnh nhân">${I.close}</button>` : ''}</div>
+      ${!p ? `<button type="button" class="btn sm scan-btn" style="margin-top:8px" data-act="review-scan">${I.scan} Quét họ tên / PID từ ảnh để tạo BN</button>` : ''}</div>
     <div class="field"><span class="lbl">Đánh dấu tất cả là</span>${typeChips('tick-all', 'all', allType)}</div>
     <div class="rv-list">${R.items.map((it, i) => `<div class="rv-item">
         <div class="rv-img"><button type="button" class="rv-zoom" data-act="rv-zoom" data-rid="${it.id}" aria-label="Xem lớn"><img src="${it.url}" alt=""></button>
@@ -811,20 +824,39 @@ function renderPickList(wrap, q) {
   box.innerHTML = list.length ? list.slice(0, 300).map((p) => `<button class="pick-item" data-act="pick" data-pid="${p.id}">
       <div class="avatar sm">${esc(avatarText(p.full_name))}</div>
       <div class="grow"><div class="bold">${esc(p.full_name)}${p.id === wrap._current ? ' <span class="chip tag-ok">Đang chọn</span>' : ''}</div>
-      <div class="xs muted">${esc([p.birth_year, p.patient_code, p.diagnosis].filter(Boolean).join(' · '))}</div></div></button>`).join('')
+      <div class="xs muted">${esc([birthText(p), p.patient_code && 'PID ' + p.patient_code, p.diagnosis].filter(Boolean).join(' · '))}</div></div></button>`).join('')
     : `<p class="small muted" style="padding:12px">${S.patients.length ? 'Không có bệnh nhân phù hợp.' : 'Chưa có bệnh nhân – bấm “Tạo bệnh nhân mới”.'}</p>`;
 }
-function openPatientForm(p = null, { onCreated, prefillName = '' } = {}) {
-  const v = p || { full_name: prefillName };
+function scanBoxHtml(fields, text, src) {
+  const f = fields || {};
+  const hints = [];
+  if (!f.full_name && !f.patient_code && !f.birth_year) hints.push('Không tìm thấy họ tên / ngày sinh / PID trên ảnh – anh nhập tay, hoặc chép từ phần “Chữ đọc được” bên dưới.');
+  else hints.push('Đã điền từ ảnh – <b>kiểm tra lại trước khi lưu</b>.');
+  if (f.name_guessed) hints.push('Họ tên được đoán từ dòng chữ in hoa trên phim (không có nhãn “Họ tên”).');
+  if (f.age != null && !f.birth_year) hints.push(`Ảnh ghi tuổi <b>${f.age}</b> → năm sinh khoảng ${new Date().getFullYear() - f.age}.`);
+  return `<div class="scan-box">
+    ${src ? `<img src="${esc(src)}" alt="" data-act="zoom-src" data-src="${esc(src)}">` : ''}
+    <div class="grow small">${hints.map((h) => `<p>${h}</p>`).join('')}
+      ${text ? `<details><summary>Chữ đọc được từ ảnh</summary><pre>${esc(text.trim())}</pre></details>` : ''}</div></div>`;
+}
+function openPatientForm(p = null, { onCreated, prefillName = '', prefill = null, scan = null } = {}) {
+  const v = p || prefill || { full_name: prefillName };
   const w = openSheet(p ? 'Sửa hồ sơ' : 'Bệnh nhân mới', `
     <form data-form="patient" data-id="${p ? p.id : ''}">
+      ${!p ? `<label class="btn block scan-btn">${I.scan} Quét họ tên / ngày sinh / PID từ ảnh
+        <input type="file" accept="image/*" class="vh" data-change="form-scan"></label>
+        <div id="fs-st" class="small muted" style="margin:-4px 2px 10px"></div>` : ''}
+      <div id="scan-box">${scan ? scanBoxHtml(scan.fields, scan.text, scan.src) : ''}</div>
       <label class="field"><span>Họ và tên *</span><input class="input" name="full_name" required value="${esc(v.full_name || '')}" autocapitalize="characters"></label>
       <div class="grid2">
+        <label class="field"><span>Ngày sinh</span><input class="input" type="date" name="birth_date" data-change="dob" value="${esc(v.birth_date || '')}"></label>
         <label class="field"><span>Năm sinh</span><input class="input" name="birth_year" inputmode="numeric" pattern="\\d{4}" value="${esc(v.birth_year || '')}"></label>
+      </div>
+      <div class="grid2">
         <label class="field"><span>Giới</span><select class="input" name="gender">
           <option value=""></option><option ${v.gender === 'Nam' ? 'selected' : ''}>Nam</option><option ${v.gender === 'Nữ' ? 'selected' : ''}>Nữ</option></select></label>
+        <label class="field"><span>Mã BN / PID</span><input class="input" name="patient_code" value="${esc(v.patient_code || '')}"></label>
       </div>
-      <label class="field"><span>Mã BN</span><input class="input" name="patient_code" value="${esc(v.patient_code || '')}"></label>
       <label class="field"><span>Chẩn đoán</span><input class="input" name="diagnosis" value="${esc(v.diagnosis || '')}"></label>
       <label class="field"><span>Nơi chuyển đến</span><input class="input" name="referring_hospital" value="${esc(v.referring_hospital || '')}"></label>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="notes">${esc(v.notes || '')}</textarea></label>
@@ -832,6 +864,68 @@ function openPatientForm(p = null, { onCreated, prefillName = '' } = {}) {
     </form>
     ${p ? `<button class="btn danger block" style="margin-top:12px" data-act="delete-patient" data-id="${p.id}">Xoá hồ sơ (ảnh trả về Hộp thư)</button>` : ''}`);
   w._onCreated = onCreated;
+  return w;
+}
+function fillPatientForm(form, f) {
+  const set = (name, val) => { if (val != null && val !== '' && form[name]) form[name].value = val; };
+  set('full_name', f.full_name);
+  set('birth_date', f.birth_date);
+  set('birth_year', f.birth_year);
+  set('gender', f.gender);
+  set('patient_code', f.patient_code);
+}
+
+// =====================================================================
+//  QUÉT HỌ TÊN / NGÀY SINH / PID TỪ ẢNH (đọc chữ ngay trên máy, miễn phí)
+// =====================================================================
+async function blobUrlFromPath(path) {
+  const [u] = await ensureUrls([path]);
+  const blob = await (await fetch(u)).blob();
+  return URL.createObjectURL(blob);
+}
+/** Đọc ảnh → nếu trùng hồ sơ có sẵn thì hỏi dùng lại, không thì mở form BN mới điền sẵn. onDone(pid) */
+async function scanToPatient(src, onDone) {
+  const w = openSheet('Đang đọc chữ trên ảnh', `
+    <div class="scan-box"><img src="${esc(src)}" alt=""><div class="grow">
+      <div class="row small"><span class="spinner sm"></span><span id="scan-st">Đang chuẩn bị…</span></div>
+      <div class="pbar"><i id="scan-bar"></i></div>
+      <p class="xs muted" style="margin-top:8px">Đọc ngay trên máy, ảnh không gửi đi đâu, không mất phí.</p></div></div>`);
+  let res;
+  try {
+    res = await scanImage(src, (pct, msg) => {
+      const st = w.querySelector('#scan-st'); if (st) st.textContent = msg;
+      const bar = w.querySelector('#scan-bar'); if (bar && pct != null) bar.style.width = pct + '%';
+    });
+  } catch (e) {
+    console.error(e);
+    const st = w.querySelector('#scan-st'); if (st) st.textContent = 'Lỗi: ' + (e.message || e);
+    w.querySelector('.spinner')?.remove();
+    return;
+  }
+  closeSheet(w);
+  const { text, fields } = res;
+  const matches = findExisting(fields);
+  if (matches.length) {
+    const m = openSheet('Đã có hồ sơ phù hợp', `
+      <p class="small" style="margin-bottom:10px">Đọc được: <b>${esc([fields.full_name, fields.birth_date ? fmtDate(fields.birth_date) : fields.birth_year, fields.patient_code && 'PID ' + fields.patient_code].filter(Boolean).join(' · '))}</b></p>
+      <div class="pick-list">${matches.map((p) => `<button class="pick-item" data-act="scan-use" data-pid="${p.id}">
+        <div class="avatar sm">${esc(avatarText(p.full_name))}</div>
+        <div class="grow"><div class="bold">${esc(p.full_name)}</div>
+        <div class="xs muted">${esc([birthText(p), p.patient_code && 'PID ' + p.patient_code, p.diagnosis].filter(Boolean).join(' · '))}</div></div>
+        <span class="chip tag-ok">Dùng hồ sơ này</span></button>`).join('')}</div>
+      <button class="btn block" style="margin-top:12px" data-act="scan-new">Không phải – tạo hồ sơ mới</button>`);
+    Object.assign(m, { _onDone: onDone, _scan: { fields, text, src } });
+    return;
+  }
+  openPatientForm(null, { prefill: fields, scan: { fields, text, src }, onCreated: (p) => onDone?.(p.id) });
+}
+/** Chọn 1 trong nhiều ảnh để quét */
+function openScanChooser(items, onPick) {
+  const w = openSheet('Chọn ảnh có họ tên / PID', `
+    <p class="small muted" style="margin-bottom:10px">Thường là phiếu kết quả, giấy chuyển viện hoặc biên bản hội chẩn.</p>
+    <div class="gallery">${items.map((it, i) => `<button class="tile" data-act="scan-choose" data-i="${i}">
+      <img src="${esc(it.url)}" alt=""><span class="cap">Ảnh ${i + 1}</span></button>`).join('')}</div>`);
+  w._items = items; w._onPick = onPick;
 }
 
 // =====================================================================
@@ -857,6 +951,7 @@ function openDoc(id) {
       <button class="btn primary block">Lưu</button>
     </form>
     <div class="btn-row" style="margin-top:12px">
+      <button class="btn" data-act="doc-scan" data-id="${d.id}">${I.scan} Quét tạo / tìm BN</button>
       ${p ? `<button class="btn" data-act="unassign" data-id="${d.id}">Trả về Hộp thư</button>` : ''}
       <button class="btn danger" data-act="delete-doc" data-id="${d.id}">Xoá ảnh</button>
     </div>`);
@@ -1087,6 +1182,51 @@ const actions = {
     R.date = $('#rv-date', R.wrap)?.value || R.date;
     openPatientPicker({ current: R.pid, onPick: (pid) => { if (R) { R.pid = pid; renderReview(); } } });
   },
+  'review-scan': () => {
+    if (!R) return;
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    const done = (pid) => { if (R) { R.pid = pid; renderReview(); } };
+    if (R.items.length === 1) return scanToPatient(R.items[0].url, done);
+    openScanChooser(R.items, (it) => scanToPatient(it.url, done));
+  },
+  'scan-choose': (el) => {
+    const w = el.closest('.sheet-wrap');
+    const it = w._items[+el.dataset.i];
+    const cb = w._onPick;
+    closeSheet(w);
+    cb?.(it);
+  },
+  'scan-use': (el) => {
+    const w = el.closest('.sheet-wrap');
+    const cb = w._onDone;
+    closeSheet(w);
+    cb?.(el.dataset.pid);
+  },
+  'scan-new': (el) => {
+    const w = el.closest('.sheet-wrap');
+    const { _onDone: cb, _scan: sc } = w;
+    closeSheet(w);
+    openPatientForm(null, { prefill: sc.fields, scan: sc, onCreated: (p) => cb?.(p.id) });
+  },
+  'doc-scan': async (el) => {
+    const d = docById(el.dataset.id);
+    if (!d) return;
+    el.disabled = true;
+    let src;
+    try { src = await blobUrlFromPath(d.storage_path); } catch (e) { el.disabled = false; return toast('Không tải được ảnh: ' + (e.message || e)); }
+    el.disabled = false;
+    scanToPatient(src, async (pid) => {
+      const ids = [d.id];
+      if (d.patient_id === pid) { closeAllSheets(); return toast('Ảnh đã ở đúng hồ sơ này'); }
+      if (d.patient_id && !confirm(`Chuyển ảnh này sang hồ sơ ${patientById(pid)?.full_name}?`)) return;
+      const sib = !d.patient_id && d.batch_id ? inboxDocs().filter((x) => x.batch_id === d.batch_id && x.id !== d.id) : [];
+      if (sib.length && confirm(`Lô này còn ${sib.length} ảnh khác trong Hộp thư.\nCác ảnh đó có cùng là của ${patientById(pid)?.full_name || 'BN này'} không?\n\nOK = xếp luôn cả lô · Huỷ = chỉ xếp ảnh này`)) ids.push(...sib.map((x) => x.id));
+      if (await updateDocs(ids, { patient_id: pid })) {
+        closeAllSheets(); renderView(); toast(`Đã xếp ${ids.length} ảnh vào ${patientById(pid)?.full_name || ''}`);
+      }
+    });
+  },
+  'zoom-src': (el) => openLightbox(el.dataset.src),
   'review-clear': () => { if (R) { R.date = $('#rv-date', R.wrap)?.value || R.date; R.pid = ''; renderReview(); } },
   'review-save': (el) => { el.disabled = true; return saveReview(); },
 
@@ -1284,38 +1424,73 @@ const forms = {
     if (ok) { closeSheet(f.closest('.sheet-wrap')); renderView(); toast('Đã lưu'); }
   },
   async patient(f) {
+    const bd = f.birth_date?.value || '';
     const by = f.birth_year.value.trim();
     const row = {
-      full_name: f.full_name.value.trim().toUpperCase(),
-      birth_year: by ? parseInt(by, 10) : null,
+      full_name: f.full_name.value.trim().toLocaleUpperCase('vi'),
+      birth_year: bd ? parseInt(bd.slice(0, 4), 10) : by ? parseInt(by, 10) : null,
       gender: f.gender.value || null,
       patient_code: f.patient_code.value.trim() || null,
       diagnosis: f.diagnosis.value.trim() || null,
       referring_hospital: f.referring_hospital.value.trim() || null,
       notes: f.notes.value.trim() || null,
     };
+    if (bd || f.dataset.id) row.birth_date = bd || null;
     const wrap = f.closest('.sheet-wrap');
+    // Nếu database chưa có cột ngày sinh (chưa chạy SQL bổ sung) → lưu không kèm ngày sinh
+    let noDob = '';
+    const save = async (q) => {
+      let r = await q(row);
+      if (r.error && /birth_date/.test(r.error.message || '')) {
+        const { birth_date, ...rest } = row;
+        r = await q(rest);
+        if (!r.error && birth_date) noDob = ' – CHƯA lưu được ngày sinh: cần chạy file 4_SQL_them_ngay_sinh trong Supabase';
+      }
+      return r;
+    };
     if (f.dataset.id) {
-      const { data, error } = await sb.from('patients').update(row).eq('id', f.dataset.id).select().maybeSingle();
+      const { data, error } = await save((r) => sb.from('patients').update(r).eq('id', f.dataset.id).select().maybeSingle());
       if (error) return toast(error.message);
-      replacePatient(data); closeSheet(wrap); renderView(); toast('Đã lưu hồ sơ');
+      replacePatient(data); closeSheet(wrap); renderView(); toast('Đã lưu hồ sơ' + noDob, noDob ? 6000 : 2600);
       return;
     }
-    const dup = S.patients.find((p) => norm(p.full_name) === norm(row.full_name) && (!row.birth_year || !p.birth_year || p.birth_year === row.birth_year));
-    if (dup && !confirm(`Đã có hồ sơ ${ptLabel(dup)}. Vẫn tạo hồ sơ mới?`)) return;
-    const { data, error } = await sb.from('patients').insert({ ...row, team_id: S.team.id, created_by: S.user.id }).select().single();
+    const dup = findExisting(row)[0];
+    if (dup && !confirm(`Đã có hồ sơ ${ptLabel(dup)}${dup.patient_code ? ' – PID ' + dup.patient_code : ''}. Vẫn tạo hồ sơ mới?`)) return;
+    const { data, error } = await save((r) => sb.from('patients').insert({ ...r, team_id: S.team.id, created_by: S.user.id }).select().single());
     if (error) return toast(error.message);
     replacePatient(data);
     S.profiles[S.user.id] = S.profiles[S.user.id] || { id: S.user.id, full_name: S.profile.full_name, title: S.profile.title, email: S.user.email };
     const cb = wrap._onCreated;
     closeSheet(wrap);
-    toast(`Đã tạo hồ sơ ${data.full_name}`);
+    toast(`Đã tạo hồ sơ ${data.full_name}${noDob}`, noDob ? 6000 : 2600);
     if (cb) cb(data); else location.hash = '#/p/' + data.id;
     renderView();
   },
 };
 
 const changes = {
+  'form-scan': async (el) => {
+    const file = el.files?.[0];
+    if (!file) return;
+    const form = el.closest('.sheet-wrap').querySelector('form[data-form="patient"]');
+    const st = form.querySelector('#fs-st');
+    const src = URL.createObjectURL(file);
+    el.value = '';
+    try {
+      const { text, fields } = await scanImage(src, (pct, msg) => { st.textContent = msg; });
+      st.textContent = '';
+      fillPatientForm(form, fields);
+      form.querySelector('#scan-box').innerHTML = scanBoxHtml(fields, text, src);
+      const dup = findExisting(fields)[0];
+      if (dup) st.innerHTML = `<span style="color:var(--warn)">Có thể trùng hồ sơ đã có: <b>${esc(ptLabel(dup))}</b>${dup.patient_code ? ' – PID ' + esc(dup.patient_code) : ''}</span>`;
+    } catch (e) {
+      st.textContent = 'Lỗi đọc chữ: ' + (e.message || e);
+    }
+  },
+  'dob': (el) => {
+    const y = el.value ? el.value.slice(0, 4) : '';
+    if (y && el.form?.birth_year) el.form.birth_year.value = y;
+  },
   'pick-files': (el) => {
     const files = [...(el.files || [])];
     if (!files.length) return;

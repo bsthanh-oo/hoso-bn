@@ -1,0 +1,227 @@
+// =====================================================================
+//  ocr.js – đọc chữ trên ảnh NGAY TRÊN MÁY (Tesseract.js, miễn phí,
+//  ảnh không gửi đi đâu) và tách Họ tên / Ngày sinh / Giới / PID.
+// =====================================================================
+
+const TESS_VER = '7.0.0';
+const TESS_JS = `https://cdn.jsdelivr.net/npm/tesseract.js@${TESS_VER}/dist/tesseract.min.js`;
+const OCR_MAX_SIDE = 1800;   // thu nhỏ ảnh quá lớn cho nhanh
+
+// ---------------------------------------------------------------------
+//  Chuẩn hoá: bỏ dấu + viết hoa, GIỮ được vị trí ký tự gốc
+// ---------------------------------------------------------------------
+function normMap(s) {
+  let out = '';
+  const map = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    let n = c === 'đ' ? 'd' : c === 'Đ' ? 'D' : c.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    n = n.toUpperCase();
+    for (const ch of n) { out += ch; map.push(i); }
+  }
+  map.push(s.length);
+  return { out, map };
+}
+const norm = (s) => normMap(String(s ?? '')).out.replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Tìm nhãn (regex trên chuỗi đã chuẩn hoá) trong dòng; trả về phần chữ GỐC phía sau nhãn */
+function afterLabel(line, labelRe) {
+  const { out, map } = normMap(line);
+  const m = labelRe.exec(out);
+  if (!m) return null;
+  const endN = m.index + m[0].length;
+  return { rest: line.slice(map[endN] ?? line.length), restN: out.slice(endN), labelIdx: m.index };
+}
+
+// Nhãn (đã bỏ dấu). OCR hay đọc nhầm O↔0, I↔1↔L nên cho phép vài biến thể.
+const H = 'H[O0Q]';
+const NAME_STRONG = new RegExp(
+  `(?:^|[^A-Z])(?:${H}\\s*(?:VA\\s*)?T[E3]N(?:\\s*(?:NGUOI\\s*BENH|BENH\\s*NHAN|NGUOI\\s*DUOC\\s*KHAM|BN|NB))?` +
+  `|T[E3]N\\s*(?:NGUOI\\s*BENH|BENH\\s*NHAN|BN|NB)|PATIENT'?S?\\s*NAME|FULL\\s*NAME)\\s*[:;.\\-]?\\s*`);
+const NAME_WEAK = /(?:^|[^A-Z])(?:NGUOI\s*BENH|BENH\s*NHAN|PATIENT|NAME|BN)\s*[:;]\s*/;   // bắt buộc có dấu ":"
+const NAME_STOP = /\s(?:NAM\s*SINH|NGAY\s*(?:THANG\s*NAM\s*)?SINH|SINH\s*NGAY|SINH\s*NAM|TUOI|GIOI(?:\s*TINH)?|PHAI|SEX|AGE|DOB|D\s*O\s*B|P[I1L]D|ID\b|MA\s|SO\s|DIA\s*CHI|DOI\s*TUONG|KHOA|BUONG|GIUONG|SDT|DIEN\s*THOAI|CCCD|CMND|BHYT|DAN\s*TOC|NGHE\s*NGHIEP|QUOC\s*TICH|CHAN\s*DOAN)\b|[0-9:|;(\[]/;
+const NOT_NAME = /\b(?:PHIEU|KET\s*QUA|BENH\s*VIEN|KHOA|CHAN\s*DOAN|HOI\s*CHAN|GIAY|SO\s*Y\s*TE|TRUNG\s*TAM|BAC\s*SI|DIEU\s*DUONG|CHUP|CONG\s*HUONG|CAT\s*LOP|X\s*QUANG|THONG\s*TIN)\b/;
+
+const DOB_FULL = /(?:NGAY\s*(?:THANG\s*NAM\s*)?SINH|SINH\s*NGAY|D\s*\.?\s*O\s*\.?\s*B|DATE\s*OF\s*BIRTH|BIRTH\s*DATE|N\s*\.?\s*SINH|\bNS)\s*[:.]?\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4})/;
+const DOB_WORDS = /SINH\s*(?:NGAY)?\s*:?\s*(\d{1,2})\s*THANG\s*(\d{1,2})\s*NAM\s*(\d{4})/;
+const DOB_YEAR = /(?:NAM\s*SINH|NAM\s*S\b|YEAR\s*OF\s*BIRTH|\bNS|SINH\s*NAM)\s*[:.]?\s*(\d{4})\b/;
+const DOB_YEAR_ONLY = /(?:NGAY\s*SINH|DOB|D\s*O\s*B)\s*[:.]?\s*(\d{4})\b/;
+const AGE = /\bTUOI\s*[:.]?\s*(\d{1,3})\b|\b(\d{1,3})\s*TUOI\b|\bAGE\s*[:.]?\s*(\d{1,3})\b/;
+const GENDER = /(?:GIOI\s*(?:TINH)?|PHAI|SEX)\s*[:.]?\s*(NAM|NU|MALE|FEMALE|M|F)\b/;
+const PID = /(?:P[I1L]D|MA\s*(?:SO\s*)?(?:BN|NB|BENH\s*NHAN|NGUOI\s*BENH|Y\s*TE|HO\s*SO|HS|BA|BENH\s*AN|LUU\s*TRU|KCB)|SO\s*(?:HO\s*SO|BA|BENH\s*AN|LUU\s*TRU)|PATIENT\s*ID|MRN|\bID\s*(?:BN|NB)?)\s*[:.#]?\s*([A-Z0-9][A-Z0-9.\-\/]{3,24})/;
+
+function validDate(d, m, y) {
+  const now = new Date();
+  if (y < 1900 || y > now.getFullYear() || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCMonth() !== m - 1) return null;
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/** Làm sạch phần chữ sau nhãn Họ tên → tên viết HOA, hoặc null */
+function cleanName(raw) {
+  if (!raw) return null;
+  const { out, map } = normMap(raw);
+  const stop = NAME_STOP.exec(' ' + out);
+  let s = stop ? raw.slice(0, map[Math.max(0, stop.index - 1)] ?? raw.length) : raw;
+  s = s.replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  let words = s.split(' ').filter((w) => w.length <= 9);
+  // bỏ chữ cái lẻ ở cuối (vd "AN l") và nhãn giới tính dính sau tên khi không có chữ "Giới"
+  while (words.length > 2 && words[words.length - 1].length === 1) words.pop();
+  if (words.length > 6) words = words.slice(0, 5);
+  if (words.length < 2) return null;
+  const name = words.join(' ').toLocaleUpperCase('vi');
+  const n = norm(name);
+  if (NOT_NAME.test(n)) return null;
+  if (!/[AEIOUY]/.test(n.replace(/\s/g, ''))) return null;
+  return name;
+}
+
+/**
+ * Tách thông tin bệnh nhân từ chữ OCR.
+ * @returns {{full_name, birth_date, birth_year, age, gender, patient_code}}
+ */
+export function parsePatientText(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const r = { full_name: null, birth_date: null, birth_year: null, age: null, gender: null, patient_code: null };
+
+  // Họ tên: ưu tiên nhãn "Họ (và) tên…", sau đó nhãn yếu có dấu ":"
+  for (const re of [NAME_STRONG, NAME_WEAK]) {
+    for (let i = 0; i < lines.length && !r.full_name; i++) {
+      const a = afterLabel(lines[i], re);
+      if (!a) continue;
+      let name = cleanName(a.rest);
+      if (!name && !a.rest.replace(/[^\p{L}]/gu, '') && lines[i + 1]) name = cleanName(lines[i + 1]); // tên ở dòng dưới
+      if (name) r.full_name = name;
+    }
+    if (r.full_name) break;
+  }
+
+  for (const line of lines) {
+    const n = normMap(line).out;
+    if (!r.birth_date) {
+      const m = DOB_FULL.exec(n) || DOB_WORDS.exec(n);
+      if (m) {
+        const d = validDate(+m[1], +m[2], +m[3]);
+        if (d) { r.birth_date = d; r.birth_year = +m[3]; }
+      }
+    }
+    if (!r.birth_year) {
+      const m = DOB_YEAR.exec(n) || DOB_YEAR_ONLY.exec(n);
+      if (m && +m[1] >= 1900 && +m[1] <= new Date().getFullYear()) r.birth_year = +m[1];
+    }
+    if (r.age == null) {
+      const m = AGE.exec(n);
+      if (m) { const a = +(m[1] || m[2] || m[3]); if (a >= 0 && a <= 120) r.age = a; }
+    }
+    if (!r.gender) {
+      const m = GENDER.exec(n);
+      if (m) r.gender = /^(NAM|MALE|M)$/.test(m[1]) ? 'Nam' : 'Nữ';
+    }
+    if (!r.patient_code) {
+      const m = PID.exec(n);
+      if (m) {
+        const code = m[1].replace(/[.\-\/]+$/, '');
+        if (/\d/.test(code) && code.replace(/\D/g, '').length >= 3) r.patient_code = code;
+      }
+    }
+  }
+  // Ảnh phim: tên in góc, không có nhãn → dòng toàn chữ (2–5 từ) đứng sát dòng ID / ngày sinh
+  if (!r.full_name) {
+    const near = new Set();
+    lines.forEach((line, i) => {
+      const n = normMap(line).out;
+      if (PID.test(n) || DOB_FULL.test(n) || DOB_YEAR.test(n) || /\bDOB\b/.test(n)) for (let k = i - 2; k <= i + 2; k++) near.add(k);
+    });
+    for (const i of [...near].sort((a, b) => a - b)) {
+      const line = lines[i];
+      if (!line || /[0-9:]/.test(line)) continue;
+      const words = line.replace(/[^\p{L}\s]/gu, ' ').trim().split(/\s+/);
+      if (words.length < 2 || words.length > 5 || line !== line.toLocaleUpperCase('vi')) continue;
+      const name = cleanName(line);
+      if (name && !/\b(?:T1|T2|STIR|COR|SAG|AX|FS|MRI|CT)\b/.test(norm(line))) { r.full_name = name; r.name_guessed = true; break; }
+    }
+  }
+  // "Họ tên: ... Nam" không có chữ "Giới": lấy giới tính đứng riêng cuối dòng tên
+  if (!r.gender) {
+    for (const line of lines) {
+      const n = normMap(line).out;
+      if (NAME_STRONG.test(n) || DOB_YEAR.test(n) || AGE.test(n)) {
+        const m = /\s(NAM|NU)\s*$/.exec(n);
+        if (m && (!r.full_name || !norm(r.full_name).endsWith(m[1]))) { r.gender = m[1] === 'NAM' ? 'Nam' : 'Nữ'; break; }
+      }
+    }
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------------
+//  Đọc chữ bằng Tesseract.js (tải thư viện + dữ liệu tiếng Việt lần đầu,
+//  sau đó trình duyệt tự lưu lại)
+// ---------------------------------------------------------------------
+let workerP = null;
+let idleTimer = null;
+let onProg = null;
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if (window.Tesseract) return res();
+    const s = document.createElement('script');
+    s.src = src; s.onload = res;
+    s.onerror = () => rej(new Error('Không tải được công cụ đọc chữ (kiểm tra mạng)'));
+    document.head.appendChild(s);
+  });
+}
+async function getWorker() {
+  if (!workerP) {
+    workerP = (async () => {
+      await loadScript(TESS_JS);
+      return window.Tesseract.createWorker('vie', 1, {
+        logger: (m) => onProg?.(m),
+        errorHandler: (e) => console.warn('OCR', e),
+      });
+    })().catch((e) => { workerP = null; throw e; });
+  }
+  return workerP;
+}
+function scheduleIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(async () => {
+    const p = workerP; workerP = null;
+    try { (await p)?.terminate(); } catch { /* bỏ qua */ }
+  }, 3 * 60 * 1000);
+}
+
+async function toCanvas(src) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = src;
+  await img.decode();
+  const s = Math.min(1, OCR_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+/**
+ * Đọc chữ trên ảnh (URL / blob URL). onProgress(phần trăm 0–100, mô tả).
+ * @returns {Promise<{text: string, fields: object}>}
+ */
+export async function scanImage(src, onProgress = () => {}) {
+  onProg = (m) => {
+    const p = Math.round((m.progress || 0) * 100);
+    if (m.status === 'recognizing text') onProgress(p, `Đang đọc chữ… ${p}%`);
+    else if (/load|initializ/i.test(m.status || '')) onProgress(null, 'Đang chuẩn bị công cụ đọc chữ (lần đầu ~5 MB)…');
+  };
+  onProgress(null, 'Đang chuẩn bị…');
+  const worker = await getWorker();
+  const canvas = await toCanvas(src);
+  const { data } = await worker.recognize(canvas);
+  scheduleIdle();
+  onProg = null;
+  return { text: data.text || '', fields: parsePatientText(data.text || '') };
+}

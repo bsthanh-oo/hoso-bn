@@ -371,3 +371,18 @@ details.howto li { margin-bottom: 6px; }
 }
 .rv-x svg { width: 12px; height: 12px; }
 .tchip { padding: 7px 10px; }
+
+/* ---------- Bản 2.1: quét thông tin từ ảnh ---------- */
+.scan-btn { gap: 8px; }
+.scan-btn svg { width: 20px; height: 20px; }
+label.scan-btn { position: relative; margin-bottom: 12px; }
+.scan-box { display: flex; gap: 12px; align-items: flex-start; background: #fff; border: 1px dashed #C9D3D8; border-radius: 12px; padding: 10px; margin-bottom: 12px; }
+.scan-box:empty { display: none; }
+.scan-box img { width: 72px; height: 92px; object-fit: cover; border-radius: 8px; background: #DDE4E8; flex: none; cursor: zoom-in; }
+.scan-box p + p { margin-top: 4px; }
+.scan-box details { margin-top: 6px; }
+.scan-box summary { color: var(--primary-2); font-weight: 600; cursor: pointer; }
+.scan-box pre { white-space: pre-wrap; font-size: 12px; line-height: 1.45; background: var(--bg); padding: 8px; border-radius: 8px; max-height: 200px; overflow: auto; margin: 6px 0 0; -webkit-user-select: text; user-select: text; }
+#scan-box:empty { display: none; }
+.pbar { height: 6px; background: #E3EAED; border-radius: 3px; overflow: hidden; margin-top: 10px; }
+.pbar i { display: block; height: 100%; width: 0; background: var(--primary-2); transition: width .2s; }
