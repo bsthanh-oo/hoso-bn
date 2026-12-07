@@ -386,3 +386,14 @@ label.scan-btn { position: relative; margin-bottom: 12px; }
 #scan-box:empty { display: none; }
 .pbar { height: 6px; background: #E3EAED; border-radius: 3px; overflow: hidden; margin-top: 10px; }
 .pbar i { display: block; height: 100%; width: 0; background: var(--primary-2); transition: width .2s; }
+
+/* ---------- Bản 2.2: bệnh sử / hướng điều trị ---------- */
+.pt-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pt-block h4 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--primary-2); margin-bottom: 6px; }
+.pt-block p { font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
+.show-text { flex: 1; min-height: 0; overflow: auto; padding: 8px 28px 20px; max-width: 1000px; width: 100%; margin: 0 auto; }
+.show-text h2 { font-size: 34px; margin-bottom: 6px; }
+.show-text .meta { color: #B8CBD1; font-size: 19px; margin-bottom: 18px; }
+.show-text h4 { color: #7FD1DD; font-size: 14px; text-transform: uppercase; letter-spacing: .06em; margin: 18px 0 8px; }
+.show-text .para { font-size: 19px; line-height: 1.6; white-space: pre-wrap; color: #E6EEF0; }
+.show-text .para.big { font-size: 24px; font-weight: 700; }

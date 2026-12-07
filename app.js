@@ -15,11 +15,12 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
 const TYPES = [
+  { k: 'lam_sang', label: 'Ảnh lâm sàng',      short: 'Lâm sàng', c: '#DB2777' },
   { k: 'xquang',   label: 'X-quang',           short: 'XQ',       c: '#2563EB' },
   { k: 'mri',      label: 'MRI',               short: 'MRI',      c: '#7C3AED' },
   { k: 'ct_phoi',  label: 'CLVT phổi',         short: 'CLVT phổi', c: '#0891B2' },
@@ -204,6 +205,17 @@ const who = (userId) => {
 const ptLabel = (p) => p ? `${p.full_name}${p.birth_year ? ' (' + p.birth_year + ')' : ''}` : '';
 const normCode = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const birthText = (p) => (p?.birth_date ? fmtDate(p.birth_date) : (p?.birth_year ? String(p.birth_year) : ''));
+/** Tuổi hiện tại: tính đúng theo ngày sinh nếu có, không thì theo năm sinh */
+function ageText(p, at = new Date()) {
+  if (p?.birth_date) {
+    const [y, m, d] = p.birth_date.split('-').map(Number);
+    let months = (at.getFullYear() - y) * 12 + (at.getMonth() + 1 - m) - (at.getDate() < d ? 1 : 0);
+    if (months < 0) return '';
+    return months < 12 ? `${months} tháng tuổi` : `${Math.floor(months / 12)} tuổi`;
+  }
+  if (p?.birth_year) { const a = at.getFullYear() - p.birth_year; return a >= 0 ? `${a} tuổi` : ''; }
+  return '';
+}
 /** Hồ sơ có sẵn khớp với thông tin quét được: trùng PID, hoặc trùng tên + năm sinh */
 function findExisting(f) {
   const code = normCode(f.patient_code);
@@ -483,7 +495,7 @@ function renderPatientList() {
   const box = $('#pt-list');
   if (!box) return;
   const q = norm(ptQuery);
-  const list = S.patients.filter((p) => !q || norm([p.full_name, p.birth_year, birthText(p), p.patient_code, p.diagnosis, p.referring_hospital].join(' ')).includes(q));
+  const list = S.patients.filter((p) => !q || norm([p.full_name, p.birth_year, birthText(p), p.patient_code, p.diagnosis].join(' ')).includes(q));
   if (!list.length) {
     box.innerHTML = `<div class="empty">${I.users}<h3>${S.patients.length ? 'Không tìm thấy' : 'Chưa có bệnh nhân'}</h3>
       <p>${S.patients.length ? 'Thử từ khoá khác.' : 'Bấm <b>+</b> để thêm ảnh hồ sơ và tạo bệnh nhân.'}</p></div>`;
@@ -515,20 +527,24 @@ function renderPatient(id) {
     $('#view').innerHTML = `<div class="empty"><h3>Hồ sơ không tồn tại hoặc đã bị xoá.</h3></div>`;
     return;
   }
-  setTop(p.full_name, [p.birth_year, p.gender].filter(Boolean).join(' · '), '#/patients');
+  setTop(p.full_name, [ageText(p) || p.birth_year, p.gender].filter(Boolean).join(' · '), '#/patients');
   const docs = sortForSlides(docsOf(p.id));
-  const kv = [[p.birth_date ? 'Ngày sinh' : 'Năm sinh', birthText(p)], ['Giới', p.gender], ['Mã BN / PID', p.patient_code],
-    ['Chẩn đoán', p.diagnosis], ['Nơi chuyển', p.referring_hospital], ['Ghi chú', p.notes]].filter(([, v]) => v);
+  const canShow = docs.length || p.history || p.diagnosis || p.treatment_plan;
+  const age = ageText(p);
+  const kv = [[p.birth_date ? 'Ngày sinh' : 'Năm sinh', birthText(p) && (birthText(p) + (age ? ` (${age})` : ''))], ['Giới', p.gender],
+    ['Mã BN / PID', p.patient_code], ['Chẩn đoán', p.diagnosis], ['Ghi chú', p.notes]].filter(([, v]) => v);
   let html = `<div class="card pt-head">
     <div class="row"><div class="avatar">${esc(avatarText(p.full_name))}</div>
       <div class="grow"><h2>${esc(p.full_name)}</h2>
         <div class="small muted">Tạo bởi ${esc(who(p.created_by))} · ${esc(fmtDate(p.created_at))}</div></div>
       <button class="btn sm" data-act="edit-patient" data-id="${p.id}">Sửa</button></div>
     ${kv.length ? `<dl class="kv">${kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
+    ${p.history ? `<div class="pt-block"><h4>Bệnh sử</h4><p>${esc(p.history)}</p></div>` : ''}
+    ${p.treatment_plan ? `<div class="pt-block"><h4>Hướng điều trị</h4><p>${esc(p.treatment_plan)}</p></div>` : ''}
     <div class="btn-row" style="margin-top:14px">
       <button class="btn" data-act="open-upload" data-pid="${p.id}">${I.plus} Thêm ảnh</button>
-      <button class="btn" data-act="slideshow" data-id="${p.id}" ${docs.length ? '' : 'disabled'}>${I.play} Trình chiếu</button>
-      <button class="btn primary" data-act="export" data-id="${p.id}" ${docs.length ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
+      <button class="btn" data-act="slideshow" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.play} Trình chiếu</button>
+      <button class="btn primary" data-act="export" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
     </div>
   </div>`;
   if (!docs.length) html += `<div class="empty">${I.folder}<h3>Chưa có ảnh</h3><p>Bấm “Thêm ảnh”, hoặc xếp ảnh từ Hộp thư.</p></div>`;
@@ -858,8 +874,9 @@ function openPatientForm(p = null, { onCreated, prefillName = '', prefill = null
         <label class="field"><span>Mã BN / PID</span><input class="input" name="patient_code" value="${esc(v.patient_code || '')}"></label>
       </div>
       <label class="field"><span>Chẩn đoán</span><input class="input" name="diagnosis" value="${esc(v.diagnosis || '')}"></label>
-      <label class="field"><span>Nơi chuyển đến</span><input class="input" name="referring_hospital" value="${esc(v.referring_hospital || '')}"></label>
-      <label class="field"><span>Ghi chú</span><textarea class="input" name="notes">${esc(v.notes || '')}</textarea></label>
+      <label class="field"><span>Bệnh sử <span class="muted">(hiện ở slide đầu)</span></span><textarea class="input" name="history" style="min-height:130px">${esc(v.history || '')}</textarea></label>
+      <label class="field"><span>Hướng điều trị <span class="muted">(hiện ở slide cuối)</span></span><textarea class="input" name="treatment_plan" style="min-height:96px">${esc(v.treatment_plan || '')}</textarea></label>
+      <label class="field"><span>Ghi chú</span><textarea class="input" name="notes" style="min-height:60px">${esc(v.notes || '')}</textarea></label>
       <button class="btn primary block">${p ? 'Lưu' : 'Tạo hồ sơ'}</button>
     </form>
     ${p ? `<button class="btn danger block" style="margin-top:12px" data-act="delete-patient" data-id="${p.id}">Xoá hồ sơ (ảnh trả về Hộp thư)</button>` : ''}`);
@@ -964,9 +981,10 @@ function openDoc(id) {
 function patientTitleLines(p, anon = false) {
   return {
     name: anon ? initials(p.full_name) : p.full_name,
-    meta: [p.birth_year && `Năm sinh ${p.birth_year}`, p.gender, !anon && p.patient_code && `Mã BN ${p.patient_code}`].filter(Boolean).join('  •  '),
-    dx: p.diagnosis ? `Chẩn đoán: ${p.diagnosis}` : '',
-    from: p.referring_hospital ? `Nơi chuyển: ${p.referring_hospital}` : '',
+    meta: [ageText(p), p.gender, !anon && p.patient_code && `PID ${p.patient_code}`].filter(Boolean).join('  •  '),
+    history: (p.history || '').trim(),
+    dx: (p.diagnosis || '').trim(),
+    plan: (p.treatment_plan || '').trim(),
   };
 }
 const slideCaption = (d) => [typeOf(kindOf(d)).label, fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ');
@@ -981,11 +999,22 @@ async function startSlideshow(pid) {
   document.body.appendChild(el);
   document.body.style.overflow = 'hidden';
   const tl = patientTitleLines(p);
+  const hasEnd = !!(tl.dx || tl.plan);
+  const last = docs.length + (hasEnd ? 1 : 0);          // chỉ số slide cuối
+  const total = last + 1;
   const draw = () => {
     if (i === 0) {
       el.innerHTML = `<div class="show-top"><h3>${esc(p.full_name)}</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
-        <div class="show-title"><div><h2>${esc(tl.name)}</h2><p>${esc(tl.meta)}<br>${esc(tl.dx)}<br>${esc(tl.from)}</p></div></div>
-        <div class="show-foot"><span>${esc(S.team.name)}</span><span>1 / ${docs.length + 1}</span><button class="btn sm" data-show="next">Tiếp ›</button></div>`;
+        <div class="show-text"><h2>${esc(tl.name)}</h2><p class="meta">${esc(tl.meta)}</p>
+          ${tl.history ? `<h4>Bệnh sử</h4><div class="para">${esc(tl.history)}</div>` : ''}</div>
+        <div class="show-foot"><span>${esc(S.team.name)}</span><span>1 / ${total}</span><button class="btn sm" data-show="next" ${last ? '' : 'disabled'}>Tiếp ›</button></div>`;
+      return;
+    }
+    if (hasEnd && i === last) {
+      el.innerHTML = `<div class="show-top"><h3>Chẩn đoán & hướng điều trị</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
+        <div class="show-text">${tl.dx ? `<h4>Chẩn đoán</h4><div class="para big">${esc(tl.dx)}</div>` : ''}
+          ${tl.plan ? `<h4>Hướng điều trị</h4><div class="para">${esc(tl.plan)}</div>` : ''}</div>
+        <div class="show-foot"><button class="btn sm" data-show="prev">‹ Trước</button><span>${total} / ${total}</span><button class="btn sm" data-show="next" disabled>Tiếp ›</button></div>`;
       return;
     }
     const d = docs[i - 1];
@@ -993,10 +1022,10 @@ async function startSlideshow(pid) {
     el.innerHTML = `<div class="show-top"><h3 class="ellipsis">${esc(slideCaption(d))}</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
       <div class="show-body"><div class="show-img"><img src="${esc(u)}" alt=""></div>
         ${d.summary || d.note ? `<div class="show-side">${esc(d.summary || '')}${d.note ? `<p style="margin-top:10px;color:#FCD34D">${esc(d.note)}</p>` : ''}</div>` : ''}</div>
-      <div class="show-foot"><button class="btn sm" data-show="prev">‹ Trước</button><span>${i + 1} / ${docs.length + 1}</span>
-        <button class="btn sm" data-show="next" ${i >= docs.length ? 'disabled' : ''}>Tiếp ›</button></div>`;
+      <div class="show-foot"><button class="btn sm" data-show="prev">‹ Trước</button><span>${i + 1} / ${total}</span>
+        <button class="btn sm" data-show="next" ${i >= last ? 'disabled' : ''}>Tiếp ›</button></div>`;
   };
-  const go = (k) => { i = Math.max(0, Math.min(docs.length, i + k)); draw(); };
+  const go = (k) => { i = Math.max(0, Math.min(last, i + k)); draw(); };
   const close = () => { el.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); };
   const onKey = (e) => {
     if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') go(1);
@@ -1037,6 +1066,42 @@ async function imageForPptx(path) {
   const dim = await new Promise((res) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res({ w: 4, h: 3 }); im.src = dataUrl; });
   return { dataUrl, ...dim };
 }
+/** Chia văn bản dài thành các phần ~max ký tự, ưu tiên ngắt ở xuống dòng / hết câu */
+function splitText(text, max) {
+  const weight = (t) => t.length + 60 * (t.match(/\n/g) || []).length;
+  const pieces = [];
+  for (const para of text.split(/\n/)) {
+    if (weight(para) <= max) { pieces.push(para); continue; }
+    let cur = '';
+    for (const sent of para.match(/[^.!?;]+[.!?;]*\s*/g) || [para]) {
+      if (cur && weight(cur + sent) > max) { pieces.push(cur.trim()); cur = ''; }
+      if (weight(sent) > max) {                       // câu quá dài: ngắt theo từ
+        for (const w of sent.split(' ')) { if (weight(cur + w) > max) { pieces.push(cur.trim()); cur = ''; } cur += w + ' '; }
+      } else cur += sent;
+    }
+    if (cur.trim()) pieces.push(cur.trim());
+  }
+  const chunks = [];
+  let cur = '';
+  for (const pc of pieces) {
+    const next = cur ? cur + '\n' + pc : pc;
+    if (cur && weight(next) > max) { chunks.push(cur); cur = pc; } else cur = next;
+  }
+  if (cur) chunks.push(cur);
+  return chunks.length ? chunks : [''];
+}
+/** Ước tính chiều cao (inch) của đoạn chữ Arial cỡ sz trong khung rộng w */
+function textHeight(text, sz, w) {
+  const cpl = Math.max(10, Math.floor((w * 72) / (sz * 0.47)));
+  const paras = text.split('\n');
+  const lines = paras.reduce((n, p) => n + Math.max(1, Math.ceil(p.length / cpl)), 0);
+  return (lines * sz * 1.22) / 72 + ((paras.length - 1) * 5) / 72;
+}
+/** Cỡ chữ lớn nhất trong danh sách mà vẫn vừa khung w×h (không vừa → cỡ nhỏ nhất) */
+const bestFont = (text, w, h, sizes) => sizes.find((sz) => textHeight(text, sz, w) <= h) ?? sizes[sizes.length - 1];
+/** Số ký tự ước tính chứa được trong khung ở cỡ sz */
+const capacity = (w, h, sz) => Math.floor(((h * 72) / (sz * 1.22)) * Math.floor((w * 72) / (sz * 0.47)) * 0.85);
+
 function fitBox(w, h, box) {
   const r = w / h;
   let bw = box.w, bh = box.w / r;
@@ -1046,7 +1111,7 @@ function fitBox(w, h, box) {
 function openExport(pid) {
   const p = patientById(pid);
   openSheet('Xuất PowerPoint', `
-    <p class="small" style="margin-bottom:10px">Tạo file .pptx cho <b>${esc(p.full_name)}</b>: 1 slide tiêu đề, slide tóm tắt (nếu có ghi kết luận), và mỗi ảnh 1 slide theo thứ tự mục.</p>
+    <p class="small" style="margin-bottom:10px">Tạo file .pptx cho <b>${esc(p.full_name)}</b>: slide đầu (tuổi, giới, PID, bệnh sử) → bảng tóm tắt kết luận (nếu có) → mỗi ảnh 1 slide theo thứ tự mục → slide cuối chẩn đoán & hướng điều trị.</p>
     <label class="check"><input type="checkbox" id="ex-sum" checked> Kèm slide tóm tắt kết luận</label>
     <label class="check"><input type="checkbox" id="ex-anon"> Ẩn họ tên BN (viết tắt) trên slide</label>
     <p class="xs muted" style="margin:4px 0 12px">Lưu ý: ảnh phim/phiếu kết quả có thể vẫn in tên BN.</p>
@@ -1061,16 +1126,37 @@ async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = 
   pptx.author = who(S.user.id);
   pptx.company = S.team.name;
   pptx.title = `Hội chẩn – ${anon ? initials(p.full_name) : p.full_name}`;
-  const F = 'Arial', DARK = '0E3B47';
+  const F = 'Arial', DARK = '0E3B47', TEAL = '13707F', INK = '1F2D33', GREY = '7D8B93';
   const tl = patientTitleLines(p, anon);
+  const bar = (sl, c = DARK) => sl.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.14, h: 7.5, fill: { color: c }, line: { color: c } });
+  const label = (sl, t, y) => sl.addText(t, { x: 0.6, y, w: 12.2, h: 0.35, fontSize: 13, bold: true, color: TEAL, fontFace: F, charSpacing: 1 });
+  const footer = (sl) => sl.addText(`${S.team.name}  ·  ${new Date().toLocaleDateString('vi-VN')}`, { x: 0.6, y: 7.0, w: 12.2, h: 0.3, fontSize: 10, color: GREY, fontFace: F });
 
+  // 1. Slide đầu: nền trắng – họ tên, tuổi, giới, PID, bệnh sử
+  const HIST = [20, 18, 16, 15, 14];                      // tối thiểu 14pt cho dễ đọc khi chiếu
+  const histChunks = !tl.history ? []
+    : textHeight(tl.history, 14, 12.2) <= 4.45 ? [tl.history] : splitText(tl.history, capacity(12.2, 4.45, 14));
   let s = pptx.addSlide();
-  s.background = { color: DARK };
-  s.addText(tl.name, { x: 0.7, y: 1.9, w: 11.9, h: 1.1, fontSize: 40, bold: true, color: 'FFFFFF', fontFace: F });
-  if (tl.meta) s.addText(tl.meta, { x: 0.7, y: 3.0, w: 11.9, h: 0.5, fontSize: 18, color: 'BFD8DE', fontFace: F });
-  if (tl.dx) s.addText(tl.dx, { x: 0.7, y: 3.65, w: 11.9, h: 0.9, fontSize: 20, color: 'FFFFFF', fontFace: F, valign: 'top' });
-  if (tl.from) s.addText(tl.from, { x: 0.7, y: 4.55, w: 11.9, h: 0.5, fontSize: 16, color: 'BFD8DE', fontFace: F });
-  s.addText(`${S.team.name}  ·  ${new Date().toLocaleDateString('vi-VN')}`, { x: 0.7, y: 6.6, w: 11.9, h: 0.4, fontSize: 12, color: '7FA6AF', fontFace: F });
+  s.background = { color: 'FFFFFF' };
+  bar(s);
+  s.addText(tl.name, { x: 0.6, y: 0.45, w: 12.2, h: 0.85, fontSize: 34, bold: true, color: DARK, fontFace: F });
+  if (tl.meta) s.addText(tl.meta, { x: 0.6, y: 1.28, w: 12.2, h: 0.45, fontSize: 17, color: '4A5A63', fontFace: F });
+  s.addShape(pptx.ShapeType.line, { x: 0.6, y: 1.9, w: 12.2, h: 0, line: { color: 'C9D3D8', width: 1 } });
+  if (histChunks.length) {
+    label(s, histChunks.length > 1 ? `BỆNH SỬ (1/${histChunks.length})` : 'BỆNH SỬ', 2.05);
+    s.addText(histChunks[0], { x: 0.6, y: 2.45, w: 12.2, h: 4.45, fontSize: bestFont(histChunks[0], 12.2, 4.45, HIST),
+      color: INK, fontFace: F, valign: 'top', paraSpaceAfter: 4, margin: 0 });
+  }
+  footer(s);
+  for (let k = 1; k < histChunks.length; k++) {               // bệnh sử dài → slide tiếp
+    s = pptx.addSlide();
+    s.background = { color: 'FFFFFF' };
+    bar(s);
+    s.addText(`Bệnh sử (tiếp ${k + 1}/${histChunks.length})`, { x: 0.6, y: 0.3, w: 12.2, h: 0.6, fontSize: 22, bold: true, color: DARK, fontFace: F });
+    s.addText(histChunks[k], { x: 0.6, y: 1.05, w: 12.2, h: 5.85, fontSize: bestFont(histChunks[k], 12.2, 5.85, HIST),
+      color: INK, fontFace: F, valign: 'top', paraSpaceAfter: 4, margin: 0 });
+    footer(s);
+  }
 
   const rows = docs.filter((d) => d.summary || d.note);
   if (summary && rows.length) {
@@ -1102,6 +1188,29 @@ async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = 
     }
     s.addText(anon ? initials(p.full_name) : p.full_name, { x: 0.4, y: 7.1, w: 12.5, h: 0.3, fontSize: 10, color: '7D8B93', fontFace: F });
   }
+  // Slide cuối: chẩn đoán + hướng điều trị
+  if (tl.dx || tl.plan) {
+    s = pptx.addSlide();
+    s.background = { color: 'FFFFFF' };
+    bar(s);
+    s.addText('Chẩn đoán & hướng điều trị', { x: 0.6, y: 0.35, w: 12.2, h: 0.7, fontSize: 28, bold: true, color: DARK, fontFace: F });
+    s.addShape(pptx.ShapeType.line, { x: 0.6, y: 1.15, w: 12.2, h: 0, line: { color: 'C9D3D8', width: 1 } });
+    let y = 1.35;
+    if (tl.dx) {
+      const sz = bestFont(tl.dx, 12.2, 1.6, [24, 22, 20, 18, 16]);
+      const h = Math.min(2.2, Math.max(0.5, textHeight(tl.dx, sz, 12.2) + 0.1));
+      label(s, 'CHẨN ĐOÁN', y);
+      s.addText(tl.dx, { x: 0.6, y: y + 0.4, w: 12.2, h, fontSize: sz, bold: true, color: INK, fontFace: F, valign: 'top', margin: 0 });
+      y += 0.4 + h + 0.35;
+    }
+    if (tl.plan) {
+      label(s, 'HƯỚNG ĐIỀU TRỊ', y);
+      s.addText(tl.plan, { x: 0.6, y: y + 0.4, w: 12.2, h: 6.9 - (y + 0.4), fontSize: bestFont(tl.plan, 12.2, 6.9 - (y + 0.4), [22, 20, 18, 16, 15, 14, 13, 12]),
+        color: INK, fontFace: F, valign: 'top', paraSpaceAfter: 6, margin: 0 });
+    }
+    footer(s);
+  }
+
   const blob = await pptx.write({ outputType: 'blob' });
   const safe = norm(anon ? initials(p.full_name) : p.full_name).replace(/\s+/g, '_') || 'BN';
   return new File([blob], `HoiChan_${safe}_${new Date().toISOString().slice(0, 10)}.pptx`,
@@ -1432,21 +1541,29 @@ const forms = {
       gender: f.gender.value || null,
       patient_code: f.patient_code.value.trim() || null,
       diagnosis: f.diagnosis.value.trim() || null,
-      referring_hospital: f.referring_hospital.value.trim() || null,
+      history: f.history.value.trim() || null,
+      treatment_plan: f.treatment_plan.value.trim() || null,
       notes: f.notes.value.trim() || null,
     };
     if (bd || f.dataset.id) row.birth_date = bd || null;
     const wrap = f.closest('.sheet-wrap');
     // Nếu database chưa có cột ngày sinh (chưa chạy SQL bổ sung) → lưu không kèm ngày sinh
+    // Database cũ chưa có cột mới → lưu phần còn lại và báo cần chạy SQL bổ sung
+    const OPTIONAL = { birth_date: 'ngày sinh', history: 'bệnh sử', treatment_plan: 'hướng điều trị' };
     let noDob = '';
     const save = async (q) => {
-      let r = await q(row);
-      if (r.error && /birth_date/.test(r.error.message || '')) {
-        const { birth_date, ...rest } = row;
-        r = await q(rest);
-        if (!r.error && birth_date) noDob = ' – CHƯA lưu được ngày sinh: cần chạy file 4_SQL_them_ngay_sinh trong Supabase';
+      const data = { ...row };
+      const dropped = [];
+      for (;;) {
+        const r = await q(data);
+        const col = r.error && Object.keys(OPTIONAL).find((c) => c in data && (r.error.message || '').includes(c));
+        if (!col) {
+          if (!r.error && dropped.some((c) => row[c])) noDob = ` – CHƯA lưu được ${dropped.map((c) => OPTIONAL[c]).join(', ')}: cần chạy file SQL bổ sung (xem README)`;
+          return r;
+        }
+        delete data[col];
+        dropped.push(col);
       }
-      return r;
     };
     if (f.dataset.id) {
       const { data, error } = await save((r) => sb.from('patients').update(r).eq('id', f.dataset.id).select().maybeSingle());
