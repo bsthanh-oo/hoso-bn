@@ -422,3 +422,19 @@ body.dropping::after {
   border-radius: 20px; background: rgba(227, 240, 242, .88); display: grid; place-items: center;
   font-size: 22px; font-weight: 700; color: var(--primary); pointer-events: none;
 }
+
+/* ---------- Bản 2.5: ô ngày dd/MMM/yyyy trên máy tính ---------- */
+.datefield { position: relative; }
+.datefield .df-text, .datefield .df-btn { display: none; }
+@media (pointer: fine) {
+  .datefield .df-text { display: block; padding-right: 46px; }
+  .datefield .df-btn {
+    display: grid; place-items: center; position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+    width: 36px; height: 36px; border: 0; border-radius: 9px; background: none; color: var(--ink-3);
+  }
+  .datefield .df-btn:hover { background: var(--primary-soft); color: var(--primary); }
+  .datefield .df-native {
+    position: absolute; right: 8px; bottom: 6px; width: 30px; height: 30px; padding: 0; border: 0;
+    opacity: 0; pointer-events: none;
+  }
+}

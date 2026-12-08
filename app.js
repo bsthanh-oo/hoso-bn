@@ -6,7 +6,7 @@
 // =====================================================================
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG as RAW_CONFIG } from './config.js';
-import { scanImage } from './ocr.js';
+import { scanImage, MIN_EXAM_YEAR } from './ocr.js';
 
 // Chấp nhận cả khi dán nhầm đuôi /rest/v1/ hoặc dấu / cuối
 const CONFIG = {
@@ -15,7 +15,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
@@ -23,6 +23,7 @@ const TYPES = [
   { k: 'lam_sang', label: 'Ảnh lâm sàng',      short: 'Lâm sàng', c: '#DB2777' },
   { k: 'xquang',   label: 'X-quang',           short: 'XQ',       c: '#2563EB' },
   { k: 'mri',      label: 'MRI',               short: 'MRI',      c: '#7C3AED' },
+  { k: 'clvt',     label: 'CLVT',              short: 'CLVT',     c: '#0F766E' },
   { k: 'ct_phoi',  label: 'CLVT phổi',         short: 'CLVT phổi', c: '#0891B2' },
   { k: 'xa_hinh',  label: 'Xạ hình xương',     short: 'Xạ hình',  c: '#D97706' },
   { k: 'gpb',      label: 'Giải phẫu bệnh',    short: 'GPB',      c: '#DC2626' },
@@ -33,7 +34,7 @@ const TYPES = [
 const PICK = TYPES.filter((t) => t.k !== 'chua_ro');          // các nút để tích
 const TYPE = Object.fromEntries(TYPES.map((t) => [t.k, t]));
 /** loại của 1 ảnh (giá trị lạ/cũ → Khác) */
-const kindOf = (d) => (TYPE[d.doc_type] ? d.doc_type : (d.doc_type ? 'khac' : 'chua_ro'));
+const kindOf = (d) => (TYPE[d.doc_type] ? d.doc_type : d.doc_type === 'ct_khac' ? 'clvt' : (d.doc_type ? 'khac' : 'chua_ro'));
 const typeOf = (k) => TYPE[k] || TYPE.khac;
 
 // ---------- Tiện ích ----------
@@ -71,6 +72,56 @@ function avatarText(name) {
   if (!parts.length) return '?';
   return (parts.length > 1 ? parts[parts.length - 2][0] + parts[parts.length - 1][0] : parts[0].slice(0, 2)).toUpperCase();
 }
+const MMM = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** 'YYYY-MM-DD' → 'dd/MMM/yyyy' (vd 12/Nov/2026) */
+function fmtDMY(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${MMM[+m[2] - 1]}/${m[1]}` : '';
+}
+/** Đọc ngày gõ tay: 12/11/2026 · 12-11-26 · 12/Nov/2026 · 12 thg 11 2026 · 12112026 · 2026-11-12 → 'YYYY-MM-DD' ('' = trống, null = sai) */
+function parseDMY(str) {
+  const s = String(str || '').trim();
+  if (!s) return '';
+  const mk = (d, mo, y) => {
+    if (y < 100) y += 2000;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return y >= 1900 && y <= 2100 && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d
+      ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
+  };
+  let m;
+  if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/))) return mk(+m[3], +m[2], +m[1]);
+  if ((m = s.match(/^(\d{1,2})[\/\-. ]*(?:thg|th|t)\.?\s*(\d{1,2})[\/\-. ,]+(\d{2,4})$/i))) return mk(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})[\/\-. ]+([A-Za-z]{3,9})[\/\-. ,]+(\d{2,4})$/))) {
+    const mo = MMM.findIndex((x) => x.toLowerCase() === m[2].slice(0, 3).toLowerCase()) + 1;
+    return mo ? mk(+m[1], mo, +m[3]) : null;
+  }
+  if ((m = s.match(/^(\d{1,2})[\/\-. ]+(\d{1,2})[\/\-. ]+(\d{2,4})$/))) return mk(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{2})(\d{2})(\d{4})$/))) return mk(+m[1], +m[2], +m[3]);
+  return null;
+}
+/** Ô ngày: máy tính hiện chữ dd/MMM/yyyy (gõ được + nút lịch); iPhone dùng ô ngày gốc của máy */
+function dateFieldHtml({ name = '', id = '', value = '' } = {}) {
+  return `<div class="datefield">
+    <input type="text" class="input df-text" data-change="df-text" placeholder="dd/MMM/yyyy" value="${esc(fmtDMY(value))}" autocomplete="off" spellcheck="false">
+    <button type="button" class="df-btn" data-act="df-pick" aria-label="Chọn ngày" tabindex="-1">${I.cal}</button>
+    <input type="date" class="input df-native" ${name ? `name="${name}"` : ''} ${id ? `id="${id}"` : ''} value="${esc(value || '')}" data-change="df-native">
+  </div>`;
+}
+function refreshDateTexts(root) {
+  $$('.datefield', root).forEach((w) => { const t = w.querySelector('.df-text'); const n = w.querySelector('.df-native'); if (t && n) t.value = fmtDMY(n.value); });
+}
+/** Chốt các ô ngày đang gõ dở trước khi lưu. false = có ô sai */
+function syncDateTexts(root) {
+  for (const w of $$('.datefield', root)) {
+    const t = w.querySelector('.df-text'); const n = w.querySelector('.df-native');
+    if (!t || !n || getComputedStyle(t).display === 'none') continue;
+    const iso = parseDMY(t.value);
+    if (iso === null) { t.focus(); toast('Ngày không hợp lệ – nhập dạng 12/11/2026 hoặc 12/Nov/2026'); return false; }
+    if (n.value !== iso) { n.value = iso; n.dispatchEvent(new Event('change', { bubbles: true })); }
+    t.value = fmtDMY(iso);
+  }
+  return true;
+}
 const isImage = (f) => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name);
 
 // ---------- Icon ----------
@@ -87,6 +138,7 @@ const I = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   ppt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8M8 13V9h2.5a1.5 1.5 0 0 1 0 3H8"/></svg>',
+  cal: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>',
   paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/><path d="M9 11h6M9 15h4"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
@@ -107,22 +159,23 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* bỏ qua */ } },
 };
-const ocrTried = new Set(LS.get('hoso-ocr-tried', []));
-function markTried(id) { ocrTried.add(id); LS.set('hoso-ocr-tried', [...ocrTried].slice(-3000)); }
-/** Ảnh cần đọc kết luận: chưa có kết luận, không phải ảnh lâm sàng, chưa từng thử đọc trên máy này */
-const needsConclusion = (d) => !d.summary && kindOf(d) !== 'lam_sang' && !ocrTried.has(d.id);
-/** Đọc 1 ảnh, nếu thấy "Kết luận" và ảnh chưa có kết luận thì lưu vào. Trả về đoạn kết luận hoặc null */
-async function autoConclusion(doc, src) {
+const ocrTried = new Set(LS.get('hoso-ocr-tried-v2', []));
+function markTried(id) { ocrTried.add(id); LS.set('hoso-ocr-tried-v2', [...ocrTried].slice(-3000)); }
+/** Ảnh cần tự đọc: thiếu kết luận hoặc ngày chụp, không phải ảnh lâm sàng, chưa từng thử đọc trên máy này */
+const needsAutoRead = (d) => (!d.summary || !d.exam_date) && kindOf(d) !== 'lam_sang' && !ocrTried.has(d.id);
+/** Đọc 1 ảnh; điền "Kết luận" và "Ngày chụp/KQ" nếu ảnh còn trống. Trả về { conclusion, examDate } đã điền */
+async function autoRead(doc, src) {
   const own = !src;
   try {
     if (own) src = await blobUrlFromPath(doc.storage_path);
-    const { conclusion } = await scanImage(src);
+    const { conclusion, examDate } = await scanImage(src);
     markTried(doc.id);
     const cur = docById(doc.id);
-    if (conclusion && cur && !cur.summary) {
-      if (await updateDocs([doc.id], { summary: conclusion })) return conclusion;
-    }
-    return null;
+    const patch = {};
+    if (cur && conclusion && !cur.summary) patch.summary = conclusion;
+    if (cur && examDate && !cur.exam_date) patch.exam_date = examDate;
+    if (Object.keys(patch).length && !(await updateDocs([doc.id], patch))) return {};
+    return { conclusion: patch.summary || null, examDate: patch.exam_date || null };
   } finally {
     if (own && src) URL.revokeObjectURL(src);
   }
@@ -251,11 +304,14 @@ function findExisting(f) {
     (code.length >= 4 && normCode(p.patient_code) === code) ||
     (nk && norm(p.full_name) === nk && (!f.birth_year || !p.birth_year || p.birth_year === f.birth_year)));
 }
+/** Thứ tự ảnh trong slide: theo ngày chụp (cũ → mới; ảnh chưa có ngày để cuối), cùng ngày thì theo loại:
+ *  Lâm sàng, XQ, MRI, CLVT, CLVT phổi, Xạ hình, GPB, Hội chẩn, Khác */
 function sortForSlides(docs) {
   const order = Object.fromEntries(TYPES.map((t, i) => [t.k, i]));
   return [...docs].sort((a, b) =>
+    (a.exam_date ? 0 : 1) - (b.exam_date ? 0 : 1) ||
+    String(a.exam_date || '').localeCompare(String(b.exam_date || '')) ||
     order[kindOf(a)] - order[kindOf(b)] ||
-    String(a.exam_date || '9999').localeCompare(String(b.exam_date || '9999')) ||
     String(a.created_at).localeCompare(String(b.created_at)));
 }
 async function updateDocs(ids, patch) {
@@ -574,8 +630,8 @@ function renderPatient(id) {
       <button class="btn primary" data-act="export" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
     </div>
   </div>`;
-  const pend = docs.filter(needsConclusion);
-  if (pend.length) html += `<div class="banner info" id="concl-banner"><span class="grow">${pend.length} ảnh chưa có kết luận</span>
+  const pend = docs.filter(needsAutoRead);
+  if (pend.length) html += `<div class="banner info" id="concl-banner"><span class="grow">${pend.length} ảnh chưa có kết luận / ngày chụp</span>
     <button class="btn sm" data-act="read-concl-all" data-id="${p.id}">${I.scan} Tự đọc từ ảnh</button></div>`;
   if (!docs.length) html += `<div class="empty">${I.folder}<h3>Chưa có ảnh</h3><p>Bấm “Thêm ảnh”, hoặc xếp ảnh từ Hộp thư.</p></div>`;
   for (const t of TYPES) {
@@ -830,9 +886,9 @@ function renderReview() {
         <div class="grow">${typeChips('tick', it.id, it.type)}</div>
       </div>`).join('')}</div>
     <label class="check" style="margin-top:10px"><input type="checkbox" id="rv-auto" data-change="auto-concl" ${LS.get('hoso-auto-concl', true) ? 'checked' : ''}>
-      <span class="small">Tự đọc phần <b>“Kết luận”</b> trên ảnh và điền sẵn <span class="muted">(phiếu kết quả, GPB, biên bản; đọc trên máy, miễn phí)</span></span></label>
+      <span class="small">Tự đọc <b>“Kết luận”</b> và <b>ngày chụp / KQ</b> trên ảnh để điền sẵn <span class="muted">(chỉ nhận ngày từ ${MIN_EXAM_YEAR}, bỏ qua ngày sinh; đọc trên máy, miễn phí)</span></span></label>
     <label class="field" style="margin-top:6px"><span>Ngày chụp / kết quả <span class="muted">(tuỳ chọn, áp cho tất cả)</span></span>
-      <input type="date" class="input" id="rv-date" value="${esc(R.date || '')}"></label>
+      ${dateFieldHtml({ id: 'rv-date', value: R.date || '' })}</label>
     ${unmarked ? `<p class="small" style="color:var(--warn);margin-bottom:10px">${unmarked} ảnh chưa tích loại – sẽ nằm ở mục “Chưa phân loại”.</p>` : ''}
     <button class="btn primary block" data-act="review-save" ${R.items.length ? '' : 'disabled'}>Lưu ${R.items.length} ảnh${p ? ' vào ' + esc(p.full_name) : ' vào Hộp thư'}</button>`;
 }
@@ -875,6 +931,7 @@ async function saveReview() {
   const rv = R;
   rv.saving = true;
   rv.autoConcl = $('#rv-auto', rv.wrap)?.checked ?? false;
+  if (!syncDateTexts(rv.wrap)) { rv.saving = false; rv.wrap.querySelector('[data-act="review-save"]')?.removeAttribute('disabled'); return; }
   rv.date = $('#rv-date', rv.wrap)?.value || '';
   const p = rv.pid ? patientById(rv.pid) : null;
   const batch = 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
@@ -918,15 +975,17 @@ async function saveReview() {
     note.insertAdjacentHTML('afterend', `<div class="btn-row" style="margin-top:12px">
       <button class="btn primary" data-act="go" data-href="${p ? '#/p/' + p.id : '#/inbox'}" data-close="1">${p ? 'Mở hồ sơ' : 'Xem Hộp thư'}</button></div>`);
   }
-  // Đọc "Kết luận" lần lượt (chạy nền, có thể đóng bảng này)
-  const toRead = rv.autoConcl ? rv.items.filter((it) => docById(it.id) && needsConclusion(docById(it.id))) : [];
-  let filled = 0;
+  // Đọc "Kết luận" + ngày chụp lần lượt (chạy nền, có thể đóng bảng này)
+  const toRead = rv.autoConcl ? rv.items.filter((it) => docById(it.id) && needsAutoRead(docById(it.id))) : [];
+  let nC = 0, nD = 0;
   for (const it of toRead) {
-    setSt(it, '✓ Đã lưu · đang đọc kết luận…');
+    setSt(it, '✓ Đã lưu · đang đọc chữ trên ảnh…');
     try {
-      const c = await autoConclusion(docById(it.id), it.url);
-      if (c) filled++;
-      setSt(it, c ? `✓ Đã lưu · KL: ${c.replace(/\s+/g, ' ').slice(0, 60)}${c.length > 60 ? '…' : ''}` : '✓ Đã lưu · không thấy “Kết luận”');
+      const { conclusion: c, examDate: dt } = await autoRead(docById(it.id), it.url);
+      if (c) nC++;
+      if (dt) nD++;
+      const bits = [dt && `ngày ${fmtDMY(dt)}`, c && `KL: ${c.replace(/\s+/g, ' ').slice(0, 50)}${c.length > 50 ? '…' : ''}`].filter(Boolean);
+      setSt(it, bits.length ? `✓ Đã lưu · ${bits.join(' · ')}` : '✓ Đã lưu · không thấy kết luận / ngày chụp');
     } catch (e) {
       console.warn(e);
       setSt(it, '✓ Đã lưu · không đọc được chữ');
@@ -935,7 +994,8 @@ async function saveReview() {
   rv.items.forEach((it) => setTimeout(() => URL.revokeObjectURL(it.url), 3000));
   if (toRead.length) {
     renderView();
-    const msg = filled ? `Đã tự điền kết luận cho ${filled}/${toRead.length} ảnh – chạm từng ảnh để kiểm tra lại.` : 'Không thấy mục “Kết luận” trên các ảnh vừa thêm.';
+    const msg = nC || nD ? `Đã tự điền: kết luận ${nC}/${toRead.length} ảnh, ngày chụp ${nD}/${toRead.length} ảnh – chạm từng ảnh để kiểm tra lại.`
+      : 'Không thấy kết luận / ngày chụp trên các ảnh vừa thêm.';
     const n2 = rv.wrap.querySelector('#prog-note');
     if (n2 && rv.wrap.isConnected) n2.insertAdjacentHTML('beforeend', `<br>${esc(msg)}`); else toast(msg, 4000);
   }
@@ -986,7 +1046,7 @@ function openPatientForm(p = null, { onCreated, prefillName = '', prefill = null
       <div id="scan-box">${scan ? scanBoxHtml(scan.fields, scan.text, scan.src) : ''}</div>
       <label class="field"><span>Họ và tên *</span><input class="input" name="full_name" required value="${esc(v.full_name || '')}" autocapitalize="characters"></label>
       <div class="grid2">
-        <label class="field"><span>Ngày sinh</span><input class="input" type="date" name="birth_date" data-change="dob" value="${esc(v.birth_date || '')}"></label>
+        <label class="field"><span>Ngày sinh</span>${dateFieldHtml({ name: 'birth_date', value: v.birth_date || '' })}</label>
         <label class="field"><span>Năm sinh</span><input class="input" name="birth_year" inputmode="numeric" pattern="\\d{4}" value="${esc(v.birth_year || '')}"></label>
       </div>
       <div class="grid2">
@@ -1011,6 +1071,7 @@ function fillPatientForm(form, f) {
   set('birth_year', f.birth_year);
   set('gender', f.gender);
   set('patient_code', f.patient_code);
+  refreshDateTexts(form);
 }
 
 // =====================================================================
@@ -1081,11 +1142,11 @@ function openDoc(id) {
       <button class="btn sm" data-act="assign-one" data-id="${d.id}">${p ? 'Chuyển BN' : 'Xếp vào BN…'}</button></div>
     <form data-form="doc" data-id="${d.id}">
       <div class="grid2">
-        <label class="field"><span>Ngày chụp / KQ</span><input class="input" type="date" name="exam_date" value="${esc(d.exam_date || '')}"></label>
+        <label class="field"><span>Ngày chụp / KQ</span>${dateFieldHtml({ name: 'exam_date', value: d.exam_date || '' })}</label>
         <label class="field"><span>Vị trí</span><input class="input" name="body_part" value="${esc(d.body_part || '')}" placeholder="VD: Đùi trái"></label>
       </div>
       <div class="field"><div class="row" style="margin-bottom:5px"><span class="lbl grow" style="margin:0">Kết luận <span class="muted">(hiện trên slide)</span></span>
-        <button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}">${I.scan} Đọc từ ảnh</button></div>
+        <button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh">${I.scan} Đọc từ ảnh</button></div>
         <textarea class="input" name="summary" style="min-height:96px">${esc(d.summary || '')}</textarea>
         <div id="concl-st" class="small muted" style="margin-top:4px"></div></div>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="note" style="min-height:60px">${esc(d.note || '')}</textarea></label>
@@ -1492,15 +1553,22 @@ const actions = {
     let src;
     try {
       src = await blobUrlFromPath(d.storage_path);
-      const { conclusion, text } = await scanImage(src, (pct, msg) => { st.textContent = msg; });
+      const { conclusion, examDate, text } = await scanImage(src, (pct, msg) => { st.textContent = msg; });
       markTried(d.id);
-      if (!conclusion) {
-        st.innerHTML = `Không tìm thấy chữ “Kết luận” trên ảnh.${text.trim() ? `<details><summary>Chữ đọc được</summary><pre class="ocr-pre">${esc(text.trim())}</pre></details>` : ''}`;
+      const done = [];
+      if (examDate && form.exam_date.value !== examDate &&
+          (!form.exam_date.value || confirm(`Đổi ngày chụp/KQ thành ${fmtDMY(examDate)} (đọc từ ảnh)?`))) {
+        form.exam_date.value = examDate; refreshDateTexts(form); done.push(`ngày ${fmtDMY(examDate)}`);
+      }
+      if (conclusion && form.summary.value.trim() !== conclusion &&
+          (!form.summary.value.trim() || confirm('Thay kết luận đang có bằng đoạn vừa đọc được?'))) {
+        form.summary.value = conclusion; done.push('kết luận');
+      }
+      if (!conclusion && !examDate) {
+        st.innerHTML = `Không tìm thấy “Kết luận” hay ngày chụp (từ ${MIN_EXAM_YEAR}) trên ảnh.${text.trim() ? `<details><summary>Chữ đọc được</summary><pre class="ocr-pre">${esc(text.trim())}</pre></details>` : ''}`;
         return;
       }
-      if (form.summary.value.trim() && form.summary.value.trim() !== conclusion && !confirm('Thay kết luận đang có bằng đoạn vừa đọc được?')) { st.textContent = ''; return; }
-      form.summary.value = conclusion;
-      st.innerHTML = '<span style="color:var(--ok)">Đã điền từ ảnh – kiểm tra lại rồi bấm <b>Lưu</b>.</span>';
+      st.innerHTML = done.length ? `<span style="color:var(--ok)">Đã điền ${esc(done.join(' và '))} từ ảnh – kiểm tra lại rồi bấm <b>Lưu</b>.</span>` : 'Thông tin trên ảnh giống thông tin đang có.';
     } catch (e) {
       st.textContent = 'Lỗi đọc chữ: ' + (e.message || e);
     } finally {
@@ -1509,19 +1577,23 @@ const actions = {
     }
   },
   'read-concl-all': async (el) => {
-    const list = docsOf(el.dataset.id).filter(needsConclusion);
+    const list = docsOf(el.dataset.id).filter(needsAutoRead);
     const banner = el.closest('#concl-banner');
     const label = banner?.querySelector('.grow');
     el.disabled = true;
-    let filled = 0, k = 0;
+    let nC = 0, nD = 0, k = 0;
     for (const d of list) {
       k++;
       const lb = $('#concl-banner .grow');
       if (lb) lb.textContent = `Đang đọc ảnh ${k}/${list.length}…`; else if (label) label.textContent = `Đang đọc ảnh ${k}/${list.length}…`;
-      try { if (await autoConclusion(d)) filled++; } catch (e) { console.warn(e); markTried(d.id); }
+      try { const r = await autoRead(d); if (r.conclusion) nC++; if (r.examDate) nD++; } catch (e) { console.warn(e); markTried(d.id); }
     }
     renderView();
-    toast(filled ? `Đã điền kết luận cho ${filled}/${list.length} ảnh – chạm ảnh để kiểm tra lại` : 'Không thấy mục “Kết luận” trên các ảnh', 4000);
+    toast(nC || nD ? `Đã điền kết luận ${nC}/${list.length}, ngày chụp ${nD}/${list.length} ảnh – chạm ảnh để kiểm tra lại` : 'Không thấy kết luận / ngày chụp trên các ảnh', 4500);
+  },
+  'df-pick': (el) => {
+    const n = el.parentElement.querySelector('.df-native');
+    try { n.showPicker(); } catch { n.focus(); n.click(); }
   },
   'paste-clip': (el) => pasteFromClipboard(el.closest('.sheet-wrap')?._pid),
   'review-clear': () => { if (R) { R.date = $('#rv-date', R.wrap)?.value || R.date; R.pid = ''; renderReview(); } },
@@ -1794,9 +1866,17 @@ const changes = {
       st.textContent = 'Lỗi đọc chữ: ' + (e.message || e);
     }
   },
-  'dob': (el) => {
-    const y = el.value ? el.value.slice(0, 4) : '';
-    if (y && el.form?.birth_year) el.form.birth_year.value = y;
+  'df-native': (el) => {
+    const t = el.parentElement.querySelector('.df-text');
+    if (t) t.value = fmtDMY(el.value);
+    if (el.name === 'birth_date' && el.value && el.form?.birth_year) el.form.birth_year.value = el.value.slice(0, 4);
+  },
+  'df-text': (el) => {
+    const n = el.parentElement.querySelector('.df-native');
+    const iso = parseDMY(el.value);
+    if (iso === null) { toast('Ngày không hợp lệ – nhập dạng 12/11/2026 hoặc 12/Nov/2026'); el.value = fmtDMY(n.value); return; }
+    el.value = fmtDMY(iso);
+    if (n.value !== iso) { n.value = iso; n.dispatchEvent(new Event('change', { bubbles: true })); }
   },
   'pick-files': (el) => {
     const files = [...(el.files || [])];
@@ -1832,6 +1912,7 @@ document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-form]');
   if (!f) return;
   e.preventDefault();
+  if (!syncDateTexts(f)) return;
   const btn = f.querySelector('button:not([type="button"])');
   if (btn) btn.disabled = true;
   Promise.resolve(forms[f.dataset.form]?.(f))

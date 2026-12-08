@@ -217,6 +217,65 @@ export function extractConclusion(text) {
 }
 
 // ---------------------------------------------------------------------
+//  Ngày chụp / ngày kết quả trên ảnh
+//  Chỉ nhận ngày từ năm 2018 đến hôm nay; bỏ ngày đứng sau nhãn "ngày sinh",
+//  ngày của thẻ BHYT. Ưu tiên: ngày có nhãn chụp/thực hiện/KQ  >  "ngày .. tháng .. năm .." (ngày ký)  >  ngày khác.
+// ---------------------------------------------------------------------
+export const MIN_EXAM_YEAR = 2018;
+const MON = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, SEPT: 9, OCT: 10, NOV: 11, DEC: 12 };
+const BIRTH_LBL = /(?:NGAY\s*(?:THANG\s*NAM\s*)?SINH|SINH\s*NGAY|SINH\s*NAM|NAM\s*SINH|\bDOB\b|D\s*\.\s*O\s*\.\s*B|BIRTH|\bN\s*\.?\s*SINH|\bNS\s*:)[^0-9]{0,6}$/;
+const EXAM_LBL = /(?:CHUP|THUC\s*HIEN|NGAY\s*LAM|KHAM|DOC\s*(?:KET\s*QUA|PHIM)|TRA\s*(?:KET\s*QUA|KQ)|KET\s*QUA|\bKQ\b|HOI\s*CHAN|LAY\s*MAU|NHAN\s*(?:MAU|BENH\s*PHAM|MAU)|SINH\s*THIET|PHAU\s*THUAT|XET\s*NGHIEM|STUDY|EXAM|ACQ|SCAN|REPORT|DATE)[^0-9]{0,22}$/;
+const BAD_LINE = /BHYT|BAO\s*HIEM|GIA\s*TRI\s*(?:SU\s*DUNG|TU)|HAN\s*(?:THE|SU\s*DUNG)|HIEU\s*LUC|CAP\s*NGAY|NGAY\s*CAP|CCCD|CMND|HO\s*CHIEU/;
+
+function isoIfValid(d, m, y, today) {
+  if (y < 100) y += 2000;
+  if (y < MIN_EXAM_YEAR || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCMonth() !== m - 1) return null;
+  if (dt.getTime() > today.getTime() + 36 * 3600 * 1000) return null;     // không nhận ngày tương lai
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+/** Tìm ngày chụp / ngày kết quả. @returns 'YYYY-MM-DD' hoặc null */
+export function extractExamDate(text, today = new Date()) {
+  const cands = [];
+  const lines = String(text || '').split(/\r?\n/);
+  lines.forEach((raw, li) => {
+    const n = normMap(raw).out;
+    if (BAD_LINE.test(n)) return;
+    const add = (idx, iso, base) => {
+      if (!iso) return;
+      const before = n.slice(Math.max(0, idx - 40), idx);
+      if (BIRTH_LBL.test(before)) return;                                  // ngày sinh → bỏ
+      let score = base;
+      if (EXAM_LBL.test(before)) score = 3;
+      cands.push({ iso, score, li });
+    };
+    let m;
+    // "ngày 12 tháng 11 năm 2026"
+    const reWords = /NGAY\s*(\d{1,2})\s*THANG\s*(\d{1,2})\s*NAM\s*(\d{4})/g;
+    while ((m = reWords.exec(n))) add(m.index, isoIfValid(+m[1], +m[2], +m[3], today), 2);
+    // 12/11/2026 · 12-11-2026 · 12.11.2026 · 12/11/26
+    const reDMY = /(?<![\d/.\-])(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4}|\d{2})(?![\d/.\-])/g;
+    while ((m = reDMY.exec(n))) add(m.index, isoIfValid(+m[1], +m[2], +m[3], today), 1);
+    // 2026-11-12 · 2026/11/12
+    const reYMD = /(?<![\d/.\-])(20\d{2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})(?![\d/.\-])/g;
+    while ((m = reYMD.exec(n))) add(m.index, isoIfValid(+m[3], +m[2], +m[1], today), 1);
+    // 12-Nov-2026 · 12 NOV 2026 · Nov 12, 2026
+    const reMon = /(?<!\d)(\d{1,2})[\s\-\/.]*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*[\s\-\/.,]*(\d{4})/g;
+    while ((m = reMon.exec(n))) add(m.index, isoIfValid(+m[1], MON[m[2]], +m[3], today), 1);
+    const reMon2 = /(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEPT?|OCT|NOV|DEC)[A-Z]*\s+(\d{1,2}),?\s+(\d{4})/g;
+    while ((m = reMon2.exec(n))) add(m.index, isoIfValid(+m[2], MON[m[1]], +m[3], today), 1);
+    // dạng DICOM 20261112 (đúng 8 số, bắt đầu bằng 20)
+    const reCompact = /(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/g;
+    while ((m = reCompact.exec(n))) add(m.index, isoIfValid(+m[3], +m[2], +m[1], today), 1);
+  });
+  if (!cands.length) return null;
+  cands.sort((a, b) => b.score - a.score || b.iso.localeCompare(a.iso));   // điểm cao nhất; bằng điểm → ngày muộn nhất
+  return cands[0].iso;
+}
+
+// ---------------------------------------------------------------------
 //  Đọc chữ bằng Tesseract.js (tải thư viện + dữ liệu tiếng Việt lần đầu,
 //  sau đó trình duyệt tự lưu lại)
 // ---------------------------------------------------------------------
@@ -270,7 +329,7 @@ async function toCanvas(src) {
 /**
  * Đọc chữ trên ảnh (URL / blob URL). onProgress(phần trăm 0–100, mô tả).
  * Các lần gọi được xếp hàng, chạy lần lượt (an toàn khi vừa đọc nền vừa quét).
- * @returns {Promise<{text: string, fields: object, conclusion: string|null}>}
+ * @returns {Promise<{text: string, fields: object, conclusion: string|null, examDate: string|null}>}
  */
 let queue = Promise.resolve();
 export function scanImage(src, onProgress = () => {}) {
@@ -290,7 +349,7 @@ async function scanOne(src, onProgress) {
     const canvas = await toCanvas(src);
     const { data } = await worker.recognize(canvas);
     const text = data.text || '';
-    return { text, fields: parsePatientText(text), conclusion: extractConclusion(text) };
+    return { text, fields: parsePatientText(text), conclusion: extractConclusion(text), examDate: extractExamDate(text) };
   } finally {
     scheduleIdle();
     onProg = null;
