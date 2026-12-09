@@ -7,6 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG as RAW_CONFIG } from './config.js';
 import { scanImage, MIN_EXAM_YEAR } from './ocr.js';
+import { fillDocx, scanDocx, flatten, FIELDS as BB_FIELDS, DOCX_MIME } from './bbhc.js';
 
 // Chấp nhận cả khi dán nhầm đuôi /rest/v1/ hoặc dấu / cuối
 const CONFIG = {
@@ -15,8 +16,9 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.1';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
+const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
 const TYPES = [
@@ -141,6 +143,7 @@ const I = {
   cal: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>',
   paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/><path d="M9 11h6M9 15h4"/></svg>',
+  word: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 12.5l1.2 5 1.6-4 1.6 4 1.2-5"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 
@@ -802,6 +805,7 @@ function renderPatient(id) {
       <button class="btn" data-act="open-upload" data-pid="${p.id}">${I.plus} Thêm ảnh</button>
       <button class="btn" data-act="slideshow" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.play} Trình chiếu</button>
       <button class="btn primary" data-act="export" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
+      <button class="btn" data-act="bbhc" data-id="${p.id}">${I.word} Biên bản HC</button>
     </div>
   </div>`;
   const pend = docs.filter(needsAutoRead);
@@ -931,6 +935,19 @@ function renderSettings() {
       </details>
     </div>
 
+    <div class="section-title">Mẫu biên bản hội chẩn (Word)</div>
+    <div class="card pad stack">
+      <p class="small" style="line-height:1.5">Nút <b>Biên bản HC</b> trong hồ sơ BN điền mẫu này rồi xuất file Word để sửa và in.
+        Mẫu lưu riêng cho nhóm <b>${esc(S.team.name)}</b>, chỉ thành viên nhóm tải về được.</p>
+      <div class="bbhc-status" data-ctx="settings"><span class="small muted">Đang kiểm tra mẫu…</span></div>
+      <details class="howto"><summary>Các ô tự điền – gõ vào mẫu Word đúng dạng <b>{{TÊN_Ô}}</b></summary>
+        <ul class="bb-fields">${BB_FIELDS.map(([k, v]) => `<li><code>{{${k}}}</code> ${esc(v)}</li>`).join('')}</ul>
+        <p class="xs muted" style="line-height:1.5">Ô đứng riêng 1 dòng (vd <code>{{BENH_SU}}</code>) được tách thành nhiều đoạn theo từng dòng của hồ sơ, giữ định dạng của dòng đó.
+          Ô ở cuối dòng sau nhãn (vd <code>Kế hoạch điều trị: {{KE_HOACH}}</code>): dữ liệu 1 dòng nằm ngay sau nhãn, nhiều dòng thì xuống dòng dưới nhãn.
+          Ô giữa câu được gộp thành 1 dòng. Ô không có dữ liệu in “…………………” để viết tay (riêng <code>{{CAN_LAM_SANG}}</code>, <code>{{GHI_CHU}}</code> thì bỏ cả dòng).</p>
+      </details>
+    </div>
+
     <div class="section-title">Nhóm khác</div>
     <div class="card pad stack">
       ${S.teams.length > 1 ? `<label class="field"><span>Chuyển nhóm</span><select class="input" data-change="switch-team">
@@ -945,6 +962,7 @@ function renderSettings() {
 
     <p style="margin-top:22px"><button class="btn danger block" data-act="sign-out">Đăng xuất</button></p>
     <p class="xs muted" style="text-align:center;margin-top:14px">Hồ sơ BN · phiên bản ${APP_VERSION}</p>`;
+  refreshBbhcStatus();
 }
 
 // =====================================================================
@@ -1415,7 +1433,7 @@ function loadScript(src) {
   return new Promise((res, rej) => {
     if ([...document.scripts].some((s) => s.src === src)) return res();
     const s = document.createElement('script');
-    s.src = src; s.onload = res; s.onerror = () => rej(new Error('Không tải được thư viện PowerPoint'));
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('Không tải được thư viện – kiểm tra kết nối mạng rồi thử lại'));
     document.head.appendChild(s);
   });
 }
@@ -1628,6 +1646,117 @@ function assignPicker(ids, current = '') {
   });
 }
 
+
+// =====================================================================
+//  BIÊN BẢN HỘI CHẨN (WORD): điền mẫu của nhóm bằng dữ liệu hồ sơ
+// =====================================================================
+const BB_DIR = () => `${S.team.id}/mau`;
+const BB_PREFIX = 'bien-ban-hoi-chan-';
+const BB_LABEL = { lam_sang: 'Lâm sàng', xquang: 'X-quang', mri: 'MRI', clvt: 'CLVT', ct_phoi: 'CLVT phổi', xa_hinh: 'Xạ hình xương',
+  gpb: 'Giải phẫu bệnh', hoi_chan: 'Hội chẩn', khac: 'Khác', chua_ro: 'Ảnh' };
+const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+/** Mẫu hiện tại của nhóm (bản mới nhất), hoặc null */
+async function bbhcTemplateInfo() {
+  const { data, error } = await sb.storage.from('docs').list(BB_DIR(), { limit: 100, search: BB_PREFIX });
+  if (error) throw error;
+  const files = (data || []).filter((f) => f.name.startsWith(BB_PREFIX) && f.name.endsWith('.docx'))
+    .sort((a, b) => b.name.localeCompare(a.name));
+  if (!files.length) return null;
+  return { path: `${BB_DIR()}/${files[0].name}`, at: files[0].updated_at || files[0].created_at, all: files.map((f) => `${BB_DIR()}/${f.name}`) };
+}
+async function bbhcTemplateBlob(info) {
+  const { data, error } = await sb.storage.from('docs').download(info.path);
+  if (error) throw new Error('Không tải được mẫu: ' + error.message);
+  return data;
+}
+/** Kiểm tra file mẫu, lưu bản mới (tên có mốc thời gian để không bị bộ nhớ đệm giữ bản cũ), xoá bản cũ */
+async function uploadBbhcTemplate(file) {
+  await loadScript(JSZIP_CDN);
+  const sc = await scanDocx(file);
+  if (!sc.known.length) throw new Error('Mẫu chưa có ô nào dạng {{HO_TEN}}, {{BENH_SU}}… – xem danh sách ô trong Cài đặt');
+  const old = (await bbhcTemplateInfo())?.all || [];
+  const path = `${BB_DIR()}/${BB_PREFIX}${Date.now()}.docx`;
+  const { error } = await sb.storage.from('docs').upload(path, file, { contentType: DOCX_MIME, upsert: false });
+  if (error) throw new Error('Không lưu được mẫu: ' + error.message);
+  if (old.length) await sb.storage.from('docs').remove(old);
+  return sc;
+}
+/** Dữ liệu điền vào mẫu */
+function bbhcValues(p, dateISO) {
+  const [y, m, d] = dateISO.split('-');
+  const docs = sortForSlides(docsOf(p.id));
+  const textOf = (x) => flatten(x.summary || x.note || '');
+  const head = (x) => [BB_LABEL[kindOf(x)], x.body_part].filter(Boolean).join(' ') + (x.exam_date ? ` (${fmtDate(x.exam_date)})` : '');
+  const cls = docs.filter(textOf).map((x) => `- ${head(x)}: ${textOf(x)}`);
+  const gpb = docs.filter((x) => kindOf(x) === 'gpb' && textOf(x));
+  return {
+    BS_DE_XUAT: [S.profile.title, S.profile.full_name].filter(Boolean).join(' ').trim(),
+    NGAY: d, THANG: m, NAM: y, NGAY_HOI_CHAN: `${d}/${m}/${y}`,
+    HO_TEN: p.full_name || '', PID: p.patient_code || '', NGAY_SINH: birthText(p),
+    TUOI: ageText(p, new Date(+y, +m - 1, +d)), GIOI_TINH: p.gender || '',
+    BENH_SU: p.history || '',
+    CAN_LAM_SANG: cls.length ? [{ t: 'Cận lâm sàng:', b: true }, ...cls] : [],
+    CHAN_DOAN: p.diagnosis || '',
+    GIAI_PHAU_BENH: gpb.length === 1 ? textOf(gpb[0])
+      : gpb.map((x) => '- ' + (x.exam_date ? fmtDate(x.exam_date) + ': ' : '') + textOf(x)),
+    KE_HOACH: p.treatment_plan || '',
+    GHI_CHU: p.notes || '',
+  };
+}
+function bbhcFileName(p, dateISO) {
+  const id = normCode(p.patient_code) || norm(p.full_name).replace(/\s+/g, '_') || 'BN';
+  return `${id}-${dateISO.slice(0, 4)}.BBHC.BN.docx`;
+}
+/** Hiện nút Lưu / Gửi / Tải xuống cho 1 file vừa tạo */
+function offerFile(box, file) {
+  const url = URL.createObjectURL(file);
+  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+  box.innerHTML = `${canShare ? `<button class="btn primary" data-act="share-file">Lưu / Gửi file…</button>` : ''}
+    <a class="btn ${canShare ? '' : 'primary'}" href="${url}" download="${esc(file.name)}">Tải xuống</a>`;
+  box._file = file;
+}
+const tplPicker = (label, cls = 'btn sm') => `<label class="${cls}">${label}<input type="file" class="vh" data-change="bbhc-tpl"
+  accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>`;
+/** Cập nhật mọi chỗ hiện trạng thái mẫu (khung xuất biên bản, trang Cài đặt) */
+async function refreshBbhcStatus() {
+  const els = $$('.bbhc-status');
+  if (!els.length) return;
+  let info = null, err = '';
+  try { info = await bbhcTemplateInfo(); } catch (e) { err = e.message || String(e); }
+  const when = info?.at ? new Date(info.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+  for (const el of $$('.bbhc-status')) {
+    if (err) { el.innerHTML = `<span class="small" style="color:var(--danger,#b42318)">Không kiểm tra được mẫu: ${esc(err)}</span>`; continue; }
+    if (el.dataset.ctx === 'settings') {
+      el.innerHTML = info
+        ? `<div class="small">Đã có mẫu · cập nhật ${esc(when)}</div>
+           <div class="btn-row" style="margin-top:8px"><button class="btn sm" data-act="bbhc-get-tpl">Tải mẫu về để sửa</button>${tplPicker('Thay mẫu khác')}</div>
+           <div class="btn-row" id="bbhc-get-box" style="margin-top:8px"></div>`
+        : `<div class="small">Nhóm <b>chưa có mẫu</b>.</div><div class="btn-row" style="margin-top:8px">${tplPicker('Tải mẫu lên (.docx)', 'btn sm primary')}</div>`;
+    } else {
+      el.innerHTML = info
+        ? `<div class="small muted">Mẫu của nhóm · cập nhật ${esc(when)} · ${tplPicker('Thay mẫu', 'linkish')}</div>`
+        : `<div class="banner bb-need"><span class="small">Nhóm chưa có mẫu biên bản. Chọn file mẫu Word (.docx) có các ô
+             <code>{{HO_TEN}}</code>, <code>{{BENH_SU}}</code>… Chỉ cần làm 1 lần cho cả nhóm.</span>${tplPicker('Chọn file mẫu (.docx)', 'btn sm primary')}</div>`;
+      const go = el.closest('.sheet-body')?.querySelector('[data-act="do-bbhc"]');
+      if (go) go.disabled = !info;
+    }
+  }
+}
+function openBbhc(pid) {
+  const p = patientById(pid);
+  const docs = docsOf(p.id).filter((x) => x.summary || x.note);
+  openSheet('Biên bản hội chẩn (Word)', `
+    <p class="small" style="margin-bottom:10px;line-height:1.5">Điền mẫu biên bản của nhóm bằng hồ sơ <b>${esc(p.full_name)}</b>:
+      họ tên, PID, ngày sinh, giới · <b>bệnh sử</b> + ${docs.length ? `kết luận ${docs.length} ảnh cận lâm sàng (theo ngày chụp)` : 'kết luận các ảnh (hiện chưa ảnh nào có kết luận)'} · <b>chẩn đoán</b> · giải phẫu bệnh ·
+      <b>kế hoạch điều trị</b> (lấy từ Hướng điều trị). Mở file bằng Word để sửa rồi in.</p>
+    <label class="field"><span>Ngày hội chẩn</span>${dateFieldHtml({ name: 'bb_date', id: 'bb-date', value: todayISO() })}</label>
+    <div class="bbhc-status" data-ctx="sheet" style="margin:4px 0 12px"><span class="small muted">Đang kiểm tra mẫu…</span></div>
+    <div id="ex-status" class="small muted"></div>
+    <div class="btn-row" id="ex-actions" style="margin-top:12px"><button class="btn primary" data-act="do-bbhc" data-id="${p.id}" disabled>${I.word} Tạo file Word</button></div>`);
+  refreshBbhcStatus();
+}
+
 const actions = {
   'reload': () => location.reload(),
   'go': (el) => { if (el.dataset.close) closeAllSheets(); location.hash = el.dataset.href; },
@@ -1835,19 +1964,47 @@ const actions = {
       const file = await buildPptx(p, { summary: $('#ex-sum').checked, anon: $('#ex-anon').checked },
         (i, n) => { st.textContent = `Đang chèn ảnh ${i}/${n}…`; });
       st.innerHTML = `Đã tạo <b>${esc(file.name)}</b> (${(file.size / 1048576).toFixed(1)} MB).`;
-      const url = URL.createObjectURL(file);
-      const canShare = navigator.canShare && navigator.canShare({ files: [file] });
-      box.innerHTML = `${canShare ? `<button class="btn primary" data-act="share-file">Lưu / Gửi file…</button>` : ''}
-        <a class="btn ${canShare ? '' : 'primary'}" href="${url}" download="${esc(file.name)}">Tải xuống</a>`;
-      box._file = file;
+      offerFile(box, file);
     } catch (e) {
       console.error(e);
       st.textContent = 'Lỗi: ' + (e.message || e);
       el.disabled = false;
     }
   },
+  'bbhc': (el) => openBbhc(el.dataset.id),
+  'do-bbhc': async (el) => {
+    const p = patientById(el.dataset.id);
+    const st = $('#ex-status');
+    const box = $('#ex-actions');
+    if (!syncDateTexts(el.closest('.sheet'))) return;
+    const date = $('#bb-date').value || todayISO();
+    el.disabled = true;
+    st.textContent = 'Đang tạo file…';
+    try {
+      await loadScript(JSZIP_CDN);
+      const info = await bbhcTemplateInfo();
+      if (!info) throw new Error('Nhóm chưa có mẫu biên bản');
+      const { out, count } = await fillDocx(await bbhcTemplateBlob(info), bbhcValues(p, date));
+      const file = new File([out], bbhcFileName(p, date), { type: DOCX_MIME });
+      st.innerHTML = `Đã tạo <b>${esc(file.name)}</b> (điền ${count} ô). Mở bằng Word để sửa rồi in.`;
+      offerFile(box, file);
+    } catch (e) {
+      console.error(e);
+      st.textContent = 'Lỗi: ' + (e.message || e);
+      el.disabled = false;
+    }
+  },
+  'bbhc-get-tpl': async (el) => {
+    el.disabled = true;
+    try {
+      const info = await bbhcTemplateInfo();
+      if (!info) { toast('Nhóm chưa có mẫu'); return; }
+      const blob = await bbhcTemplateBlob(info);
+      offerFile($('#bbhc-get-box'), new File([blob], 'Mau_bien_ban_hoi_chan.docx', { type: DOCX_MIME }));
+    } catch (e) { toast('Lỗi: ' + (e.message || e)); } finally { el.disabled = false; }
+  },
   'share-file': async (el) => {
-    const file = el.closest('#ex-actions')._file;
+    const file = el.closest('#ex-actions, #bbhc-get-box')._file;
     try { await navigator.share({ files: [file], title: file.name }); } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
   },
 
@@ -2020,6 +2177,17 @@ const forms = {
 };
 
 const changes = {
+  'bbhc-tpl': async (el) => {
+    const file = el.files?.[0];
+    el.value = '';
+    if (!file) return;
+    if (!/\.docx$/i.test(file.name)) { toast('Chọn file Word dạng .docx (file .doc cũ: mở bằng Word → Lưu thành .docx)', 4500); return; }
+    toast('Đang kiểm tra và lưu mẫu…', 8000);
+    const sc = await uploadBbhcTemplate(file);
+    toast(`Đã lưu mẫu cho cả nhóm · ${sc.known.length} ô tự điền` +
+      (sc.unknown.length ? ` · không nhận ra: ${sc.unknown.map((k) => '{{' + k + '}}').join(', ')}` : ''), 5000);
+    await refreshBbhcStatus();
+  },
   'rv-more': (el) => { const files = [...(el.files || [])]; el.value = ''; if (files.length) addImages(files); },
   'auto-concl': (el) => LS.set('hoso-auto-concl', el.checked),
   'form-scan': async (el) => {
