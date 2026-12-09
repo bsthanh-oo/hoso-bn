@@ -16,7 +16,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.7.1';
+const APP_VERSION = '2.8.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
@@ -144,6 +144,8 @@ const I = {
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>',
   paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/><path d="M9 11h6M9 15h4"/></svg>',
   word: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 12.5l1.2 5 1.6-4 1.6 4 1.2-5"/></svg>',
+  rotl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6"/><path d="M3.5 14a8.5 8.5 0 1 0 2.3-8.4L3 10"/></svg>',
+  rotr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20.5 14a8.5 8.5 0 1 1-2.3-8.4L21 10"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 
@@ -164,6 +166,7 @@ const LS = {
 };
 const ocrTried = new Set(LS.get('hoso-ocr-tried-v2', []));
 function markTried(id) { ocrTried.add(id); LS.set('hoso-ocr-tried-v2', [...ocrTried].slice(-3000)); }
+function unmarkTried(id) { if (ocrTried.delete(id)) LS.set('hoso-ocr-tried-v2', [...ocrTried].slice(-3000)); }
 /** Ảnh cần tự đọc: thiếu kết luận hoặc ngày chụp, không phải ảnh lâm sàng, chưa từng thử đọc trên máy này */
 const needsAutoRead = (d) => (!d.summary || !d.exam_date) && kindOf(d) !== 'lam_sang' && !ocrTried.has(d.id);
 /** Đọc 1 ảnh; điền "Kết luận" và "Ngày chụp/KQ" nếu ảnh còn trống. Trả về { conclusion, examDate } đã điền */
@@ -224,7 +227,7 @@ function setSheetTitle(wrap, t) { const h = wrap.querySelector('.sheet-head h3')
 
 // ---------- Xem ảnh lớn: vừa màn hình, phóng to / thu nhỏ, cuộn, kéo ----------
 const LB_MODE_KEY = 'hoso-lb-mode';      // chế độ mở ảnh lần sau: 'fit' (toàn ảnh) | 'width' (vừa ngang)
-function openLightbox(src) {
+function openLightbox(src, { note = '', onClose } = {}) {
   const fine = matchMedia('(pointer: fine)').matches;
   const mod = IS_MAC ? '⌘' : 'Ctrl';
   const el = document.createElement('div');
@@ -233,10 +236,12 @@ function openLightbox(src) {
     <div class="lb-top">
       <span class="lb-hint">${fine
         ? `Lăn chuột để cuộn · <b>${mod} + lăn chuột</b> để phóng to/thu nhỏ · bấm đúp để phóng to tại chỗ · giữ chuột kéo để di chuyển`
-        : 'Chụm 2 ngón để phóng to · chạm đúp để phóng to tại chỗ · kéo để di chuyển'}</span>
+        : 'Chụm 2 ngón để phóng to · chạm đúp để phóng to tại chỗ · kéo để di chuyển'}${note ? `<br><span class="lb-note">${esc(note)}</span>` : ''}</span>
+      <button type="button" class="icon-btn" data-lb="rotl" aria-label="Xoay trái" title="Xoay trái 90° (Shift+R)">${I.rotl}</button>
+      <button type="button" class="icon-btn" data-lb="rotr" aria-label="Xoay phải" title="Xoay phải 90° (R)">${I.rotr}</button>
       <button type="button" class="icon-btn" data-lb="close" aria-label="Đóng" title="Đóng (Esc)">${I.close}</button>
     </div>
-    <div class="lb-stage" tabindex="-1"><div class="lb-canvas"><img class="lb-img" alt="" draggable="false"></div>
+    <div class="lb-stage" tabindex="-1"><div class="lb-canvas"><div class="lb-box"><img class="lb-img" alt="" draggable="false"></div></div>
       <div class="lb-msg">Đang tải ảnh…</div></div>
     <div class="lb-bar">
       <button type="button" data-lb="out" aria-label="Thu nhỏ" title="Thu nhỏ (−)">−</button>
@@ -246,14 +251,15 @@ function openLightbox(src) {
       <button type="button" data-lb="fit" title="Xem toàn bộ ảnh (0)">Toàn ảnh</button>
       <button type="button" data-lb="width" title="Vừa chiều ngang (tối đa 125%), lăn chuột xuống để đọc tiếp (W)">Vừa ngang</button>
     </div>`;
-  const stage = el.querySelector('.lb-stage'), img = el.querySelector('.lb-img');
+  const stage = el.querySelector('.lb-stage'), img = el.querySelector('.lb-img'), box = el.querySelector('.lb-box');
   const pct = el.querySelector('.lb-pct'), msg = el.querySelector('.lb-msg');
   const PAD = 12, MAX = 6;
-  let nw = 0, nh = 0, scale = 1;
+  let nw = 0, nh = 0, scale = 1, rot = 0;
+  const vw = () => (rot % 180 ? nh : nw), vh = () => (rot % 180 ? nw : nh);   // kích thước theo hướng đang xem
   let mode = LS.get(LB_MODE_KEY, 'fit') === 'width' ? 'width' : 'fit';   // 'fit' | 'width' | 'free'
 
-  const fitScale = () => Math.min((stage.clientWidth - 2 * PAD) / nw, (stage.clientHeight - 2 * PAD) / nh, 2);
-  const widthScale = () => Math.min((stage.clientWidth - 2 * PAD) / nw, 1.25);   // màn hình rộng: không phóng quá 125% cho dễ đọc
+  const fitScale = () => Math.min((stage.clientWidth - 2 * PAD) / vw(), (stage.clientHeight - 2 * PAD) / vh(), 2);
+  const widthScale = () => Math.min((stage.clientWidth - 2 * PAD) / vw(), 1.25);   // màn hình rộng: không phóng quá 125% cho dễ đọc
   const baseScale = () => (LS.get(LB_MODE_KEY, 'fit') === 'width' ? widthScale() : fitScale());
   const minScale = () => Math.min(fitScale(), 1) * 0.5;
 
@@ -261,6 +267,9 @@ function openLightbox(src) {
     scale = s;
     img.style.width = Math.max(1, Math.round(nw * s)) + 'px';
     img.style.height = Math.max(1, Math.round(nh * s)) + 'px';
+    box.style.width = Math.max(1, Math.round(vw() * s)) + 'px';
+    box.style.height = Math.max(1, Math.round(vh() * s)) + 'px';
+    img.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`;
     pct.textContent = Math.round(s * 100) + '%';
     el.querySelector('[data-lb="fit"]').classList.toggle('on', mode === 'fit');
     el.querySelector('[data-lb="width"]').classList.toggle('on', mode === 'width');
@@ -286,12 +295,12 @@ function openLightbox(src) {
     if (Math.abs(s - scale) < 1e-4) return;
     const sr = stage.getBoundingClientRect();
     if (cx == null) { cx = sr.left + stage.clientWidth / 2; cy = sr.top + stage.clientHeight / 2; }
-    const r = img.getBoundingClientRect();
+    const r = box.getBoundingClientRect();
     const fx = Math.min(1, Math.max(0, (cx - r.left) / r.width));
     const fy = Math.min(1, Math.max(0, (cy - r.top) / r.height));
     mode = 'free';
     layout(s);
-    const r2 = img.getBoundingClientRect();
+    const r2 = box.getBoundingClientRect();
     stage.scrollLeft += r2.left + fx * r2.width - cx;
     stage.scrollTop += r2.top + fy * r2.height - cy;
   }
@@ -302,8 +311,18 @@ function openLightbox(src) {
     else zoomAt(Math.max(1, scale * 2.5), cx, cy);
   }
 
+  function rotate(delta) {
+    if (!nw) return;
+    rot = (rot + delta + 360) % 360;
+    if (mode === 'free') layout(Math.min(scale, MAX)); else applyMode();
+    stage.scrollLeft = Math.max(0, (stage.scrollWidth - stage.clientWidth) / 2);
+    stage.scrollTop = mode === 'width' ? 0 : Math.max(0, (stage.scrollHeight - stage.clientHeight) / 2);
+  }
+
   // Nút
   el.querySelector('[data-lb="close"]').addEventListener('click', () => close());
+  el.querySelector('[data-lb="rotl"]').addEventListener('click', () => rotate(-90));
+  el.querySelector('[data-lb="rotr"]').addEventListener('click', () => rotate(90));
   el.querySelector('.lb-bar').addEventListener('click', (e) => {
     const b = e.target.closest('[data-lb]');
     if (!b) return;
@@ -331,7 +350,7 @@ function openLightbox(src) {
     try { stage.setPointerCapture(e.pointerId); } catch { /* bỏ qua */ }
     if (ptrs.size === 1) {
       drag = { x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
-      moved = 0; downOnImg = e.target === img;
+      moved = 0; downOnImg = e.target === img || e.target === box;
     } else if (ptrs.size === 2) {
       const [a, b] = [...ptrs.values()];
       pinch = { d: dist(a, b) || 1, s: scale }; drag = null; moved = 99;
@@ -381,14 +400,18 @@ function openLightbox(src) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(); }
     const k = e.key.toLowerCase();
     const fn = { '+': () => zoomBy(1.25), '=': () => zoomBy(1.25), '-': () => zoomBy(1 / 1.25), '_': () => zoomBy(1 / 1.25),
-      '0': () => setMode('fit'), '1': () => zoomAt(1), 'w': () => setMode('width') }[k];
-    if (fn && !e.altKey) { e.preventDefault(); e.stopPropagation(); fn(); }
+      '0': () => setMode('fit'), '1': () => zoomAt(1), 'w': () => setMode('width'), 'r': () => rotate(e.shiftKey ? -90 : 90) }[k];
+    if (fn && !e.altKey && !(k === 'r' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); e.stopPropagation(); fn(); }
   };
   const onResize = () => { if (mode !== 'free') applyMode(); };
+  let closed = false;
   function close() {
+    if (closed) return;
+    closed = true;
     el.remove();
     document.removeEventListener('keydown', onKey, true);
     removeEventListener('resize', onResize);
+    onClose?.(rot);
   }
   document.addEventListener('keydown', onKey, true);
   addEventListener('resize', onResize);
@@ -1074,6 +1097,7 @@ function renderReview() {
     <div class="rv-list">${R.items.map((it, i) => `<div class="rv-item">
         <div class="rv-img"><button type="button" class="rv-zoom" data-act="rv-zoom" data-rid="${it.id}" aria-label="Xem lớn"><img src="${it.url}" alt=""></button>
           <span class="rv-no">${i + 1}</span>
+          <button type="button" class="rv-rot" data-act="rv-rotate" data-rid="${it.id}" aria-label="Xoay ảnh 90°" title="Xoay phải 90°">${I.rotr}</button>
           <button type="button" class="rv-x" data-act="rv-remove" data-rid="${it.id}" aria-label="Bỏ ảnh này">${I.close}</button></div>
         <div class="grow">${typeChips('tick', it.id, it.type)}</div>
       </div>`).join('')}</div>
@@ -1111,6 +1135,122 @@ function drawScaled(img, max, q) {
 async function compressImage(file) {
   const img = await loadImage(file);
   return { full: await drawScaled(img, 2000, 0.85), thumb: await drawScaled(img, 480, 0.72) };
+}
+/** Xoay ảnh theo bội số 90° (dương = theo chiều kim đồng hồ), thu về tối đa max px → JPEG */
+async function rotateBlob(blob, deg, max = 2000, q = 0.92) {
+  const img = await loadImage(blob);
+  const r = ((deg % 360) + 360) % 360;
+  const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * s)), h = Math.max(1, Math.round(img.naturalHeight * s));
+  const c = document.createElement('canvas');
+  c.width = r % 180 ? h : w; c.height = r % 180 ? w : h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((r * Math.PI) / 180);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Không xoay được ảnh'))), 'image/jpeg', q));
+}
+/** Màn đánh dấu: xoay 1 ảnh chưa lưu (luôn xoay từ ảnh gốc để không giảm chất lượng) */
+function rotateItem(it, delta) {
+  it.rot = ((it.rot || 0) + delta + 360) % 360;
+  it.orig ||= it.f;
+  const want = it.rot;
+  it.job = (it.job || Promise.resolve()).then(async () => {
+    if (want !== it.rot || !R?.items.includes(it)) return;            // đã bấm xoay tiếp → bỏ bước giữa
+    const f = want ? new File([await rotateBlob(it.orig, want)], (it.orig.name || 'anh').replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : it.orig;
+    if (want !== it.rot) return;
+    const old = it.url;
+    it.f = f; it.url = URL.createObjectURL(f);
+    setTimeout(() => URL.revokeObjectURL(old), 3000);
+    if (R) { R.date = $('#rv-date', R.wrap)?.value || R.date; renderReview(); }
+  }).catch((e) => toast('Lỗi xoay ảnh: ' + (e.message || e)));
+  return it.job;
+}
+/** Ảnh đã lưu: xoay rồi lưu thành file mới (ảnh lớn + ảnh thu nhỏ), cập nhật hồ sơ, xoá file cũ */
+async function saveDocRotation(id, src, deg) {
+  const d = docById(id);
+  if (!d) throw new Error('Ảnh không còn trong hồ sơ');
+  const full = await rotateBlob(src, deg, 2000, 0.9);
+  const thumb = await drawScaled(await loadImage(full), 480, 0.72);
+  const base = `${d.team_id || S.team.id}/${uid()}`;
+  const u1 = await sb.storage.from('docs').upload(base + '.jpg', full, { contentType: 'image/jpeg' });
+  if (u1.error) throw u1.error;
+  const u2 = await sb.storage.from('docs').upload(base + '_t.jpg', thumb, { contentType: 'image/jpeg' });
+  const { data, error } = await sb.from('documents')
+    .update({ storage_path: base + '.jpg', thumb_path: u2.error ? null : base + '_t.jpg' }).eq('id', id).select().single();
+  if (error) {
+    await sb.storage.from('docs').remove([base + '.jpg', base + '_t.jpg']);
+    throw error;
+  }
+  replaceDoc(data);
+  await sb.storage.from('docs').remove([d.storage_path, d.thumb_path].filter(Boolean));
+  unmarkTried(id);                                    // ảnh đã đúng chiều → cho phép tự đọc chữ lại
+  renderView();
+  return full;
+}
+/** Bảng chi tiết 1 ảnh đã lưu: xoay xem ngay, tự lưu sau ~1 giây (bấm xoay nhiều lần chỉ lưu 1 lần) */
+function docRotator(id, wrap) {
+  let src = null, pending = 0, inflight = 0, timer = null, saving = null, previewUrl = null, seq = 0;
+  const st = (t) => { const e = wrap.querySelector('#rot-st'); if (e) e.textContent = t; };
+  async function source() {
+    if (!src) {
+      const [u] = await ensureUrls([docById(id).storage_path]);
+      src = await (await fetch(u)).blob();
+    }
+    return src;
+  }
+  async function save() {
+    timer = null;
+    if (saving) await saving;
+    const r = pending;
+    if (!r) return;
+    pending = 0; inflight = r;
+    st('Đang lưu ảnh đã xoay…');
+    saving = (async () => {
+      try {
+        src = await saveDocRotation(id, await source(), r);
+        inflight = 0;
+        st('✓ Đã lưu ảnh đã xoay');
+        if (!wrap.isConnected) toast('Đã lưu ảnh đã xoay');
+      } catch (e) {
+        inflight = 0; pending = (pending + r) % 360;
+        st('Lỗi lưu ảnh xoay: ' + (e.message || e));
+        toast('Lỗi lưu ảnh xoay: ' + (e.message || e), 4000);
+      }
+    })();
+    await saving;
+    saving = null;
+  }
+  return {
+    get previewUrl() { return previewUrl; },
+    async turn(delta) {
+      pending = (pending + delta + 360) % 360;
+      const my = ++seq;
+      st('Đang xoay…');
+      const total = (inflight + pending) % 360;
+      const b = total ? await rotateBlob(await source(), total, 1400, 0.85) : await source();
+      if (my !== seq) return;
+      const img = wrap.querySelector('.viewer-img');
+      if (img) {
+        img.removeAttribute('data-path');               // không để ảnh cũ ghi đè lên ảnh xem trước
+        if (previewUrl) setTimeout(((u) => () => URL.revokeObjectURL(u))(previewUrl), 3000);
+        previewUrl = URL.createObjectURL(b);
+        img.src = previewUrl;
+      }
+      clearTimeout(timer);
+      if (!pending) { st(inflight ? 'Đang lưu ảnh đã xoay…' : ''); return; }
+      st('Sẽ tự lưu sau giây lát…');
+      timer = setTimeout(save, 900);
+    },
+    /** Bỏ lượt xoay chưa lưu (vd khi xoá ảnh) */
+    cancel() { clearTimeout(timer); timer = null; pending = 0; },
+    /** Lưu ngay nếu còn chờ (khi đóng bảng / trước khi đọc chữ) */
+    async flush() {
+      if (timer) { clearTimeout(timer); await save(); } else if (saving) await saving;
+    },
+  };
 }
 async function pool(items, n, fn) {
   let i = 0;
@@ -1328,7 +1468,12 @@ function openDoc(id) {
   const p = d.patient_id ? patientById(d.patient_id) : null;
   const w = openSheet(typeOf(kindOf(d)).label, `
     <button type="button" class="viewer-btn" data-act="open-full" data-id="${d.id}"><img class="viewer-img" data-path="${esc(d.storage_path)}" alt=""></button>
-    <p class="xs muted" style="margin:6px 2px 12px">Bấm vào ảnh để xem lớn, phóng to và cuộn · Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}</p>
+    <div class="rot-row">
+      <p class="xs muted grow">Bấm vào ảnh để xem lớn, phóng to và cuộn · Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}
+        <span id="rot-st" class="rot-st"></span></p>
+      <button type="button" class="btn sm" data-act="doc-rot" data-d="-90" title="Xoay trái 90°" aria-label="Xoay trái 90°">${I.rotl}</button>
+      <button type="button" class="btn sm" data-act="doc-rot" data-d="90" title="Xoay phải 90°" aria-label="Xoay phải 90°">${I.rotr}</button>
+    </div>
     <div class="field"><span class="lbl">Loại ảnh</span><div id="doc-chips">${typeChips('tick-doc', d.id, kindOf(d))}</div></div>
     <div class="row" style="margin-bottom:12px"><span class="small grow">Hồ sơ: ${p ? `<b>${esc(ptLabel(p))}</b>` : '<i>chưa xếp (Hộp thư)</i>'}</span>
       <button class="btn sm" data-act="assign-one" data-id="${d.id}">${p ? 'Chuyển BN' : 'Xếp vào BN…'}</button></div>
@@ -1348,8 +1493,9 @@ function openDoc(id) {
       <button class="btn" data-act="doc-scan" data-id="${d.id}">${I.scan} Quét tạo / tìm BN</button>
       ${p ? `<button class="btn" data-act="unassign" data-id="${d.id}">Trả về Hộp thư</button>` : ''}
       <button class="btn danger" data-act="delete-doc" data-id="${d.id}">Xoá ảnh</button>
-    </div>`);
+    </div>`, { onClose: () => w._rot?.flush() });
   w._docId = d.id;
+  w._rot = docRotator(d.id, w);
 }
 
 // =====================================================================
@@ -1767,9 +1913,11 @@ const actions = {
   'view-doc': (el) => openDoc(el.dataset.id),
   'open-full': async (el) => {
     const d = docById(el.dataset.id);
-    const [u] = await ensureUrls([d.storage_path]);
-    if (u) openLightbox(u);
+    const rot = el.closest('.sheet-wrap')?._rot;
+    const u = rot?.previewUrl || (await ensureUrls([d.storage_path]))[0];
+    if (u) openLightbox(u, { note: rot ? 'Ảnh xoay ở đây được lưu luôn vào hồ sơ' : '', onClose: (r) => { if (r && rot) rot.turn(r); } });
   },
+  'doc-rot': (el) => el.closest('.sheet-wrap')?._rot?.turn(+el.dataset.d),
 
   // --- màn đánh dấu ---
   'tick': (el) => {
@@ -1797,7 +1945,11 @@ const actions = {
     setSheetTitle(R.wrap, `Đánh dấu ${R.items.length} ảnh`);
     renderReview();
   },
-  'rv-zoom': (el) => { const it = R?.items.find((x) => x.id === el.dataset.rid); if (it) openLightbox(it.url); },
+  'rv-zoom': (el) => {
+    const it = R?.items.find((x) => x.id === el.dataset.rid);
+    if (it) openLightbox(it.url, { note: 'Hướng xoay ở đây được áp dụng khi lưu ảnh', onClose: (r) => { if (r) rotateItem(it, r); } });
+  },
+  'rv-rotate': (el) => { const it = R?.items.find((x) => x.id === el.dataset.rid); if (it) rotateItem(it, 90); },
   'review-pick': () => {
     if (!R) return;
     R.date = $('#rv-date', R.wrap)?.value || R.date;
@@ -1830,6 +1982,7 @@ const actions = {
     openPatientForm(null, { prefill: sc.fields, scan: sc, onCreated: (p) => cb?.(p.id) });
   },
   'doc-scan': async (el) => {
+    await el.closest('.sheet-wrap')?._rot?.flush();
     const d = docById(el.dataset.id);
     if (!d) return;
     el.disabled = true;
@@ -1849,6 +2002,7 @@ const actions = {
   },
   'zoom-src': (el) => openLightbox(el.dataset.src),
   'doc-read-concl': async (el) => {
+    await el.closest('.sheet-wrap')?._rot?.flush();
     const d = docById(el.dataset.id);
     const form = el.closest('.sheet-wrap').querySelector('form[data-form="doc"]');
     const st = form.querySelector('#concl-st');
@@ -1927,6 +2081,7 @@ const actions = {
   },
   'delete-doc': async (el) => {
     if (!confirm('Xoá vĩnh viễn ảnh này?')) return;
+    el.closest('.sheet-wrap')?._rot?.cancel();
     const d = docById(el.dataset.id);
     const { error } = await sb.from('documents').delete().eq('id', d.id);
     if (error) return toast(error.message);
