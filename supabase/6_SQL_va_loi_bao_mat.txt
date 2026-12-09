@@ -1,0 +1,62 @@
+-- =====================================================================
+--  BẢN VÁ 6 – BẢO MẬT (theo mục Security Advisor của Supabase)
+--  Dành cho database đã tạo từ bản 2.5 trở về trước.
+--  Chạy 1 lần trong Supabase > SQL Editor > Run. Chạy lại cũng không sao.
+--  Không xoá và không đọc dữ liệu bệnh nhân.
+-- =====================================================================
+
+-- 1) Hàm kiểm tra quyền nội bộ → chuyển sang schema riêng "private".
+--    Schema này không mở ra API, nên không ai gọi thẳng được qua /rest/v1/rpc.
+--    Các chính sách RLS đang dùng hàm tự đi theo, không cần tạo lại.
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated, service_role;
+
+do $$
+declare f text;
+begin
+  foreach f in array array['is_member(uuid)', 'is_owner(uuid)', 'is_member_path(text)', 'shares_team(uuid)'] loop
+    if to_regprocedure('public.' || f) is not null and to_regprocedure('private.' || f) is null then
+      execute 'alter function public.' || f || ' set schema private';
+    end if;
+  end loop;
+end $$;
+
+alter function private.is_member(uuid)      set search_path = '';
+alter function private.is_owner(uuid)       set search_path = '';
+alter function private.is_member_path(text) set search_path = '';
+alter function private.shares_team(uuid)    set search_path = '';
+
+revoke all on function
+  private.is_member(uuid), private.is_owner(uuid), private.is_member_path(text), private.shares_team(uuid)
+from public, anon;
+grant execute on function
+  private.is_member(uuid), private.is_owner(uuid), private.is_member_path(text), private.shares_team(uuid)
+to authenticated, service_role;
+
+-- Hàm đổi mã nhóm gọi hàm đã chuyển chỗ
+create or replace function public.regenerate_join_code(t uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare c text;
+begin
+  if not private.is_owner(t) then raise exception 'Chỉ trưởng nhóm được đổi mã'; end if;
+  c := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8));
+  update teams set join_code = c where id = t;
+  return c;
+end $$;
+
+-- 2) Hàm app gọi (tạo / tham gia nhóm, đổi mã): chỉ người đã đăng nhập
+revoke all on function
+  public.create_team(text), public.join_team(text),
+  public.regenerate_join_code(uuid), public.regenerate_ingest_token()
+from public, anon;
+grant execute on function
+  public.create_team(text), public.join_team(text),
+  public.regenerate_join_code(uuid), public.regenerate_ingest_token()
+to authenticated, service_role;
+
+-- 3) Hàm tự tạo hồ sơ khi đăng ký: chỉ chạy qua trigger, không ai gọi trực tiếp
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+
+-- 4) Cố định search_path cho hàm cập nhật thời gian sửa
+alter function public.touch_updated_at() set search_path = '';

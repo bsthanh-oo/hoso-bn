@@ -1,0 +1,3 @@
+-- Bản 2.1 – thêm cột NGÀY SINH cho hồ sơ bệnh nhân (dùng cho tính năng quét ảnh)
+-- Chạy trong Supabase > SQL Editor > Create a new snippet > dán > Run
+alter table public.patients add column if not exists birth_date date;

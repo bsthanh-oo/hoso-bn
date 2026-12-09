@@ -1,0 +1,18 @@
+-- Chạy đoạn này trong Supabase > SQL Editor > New query > Run
+-- (chỉ cần nếu đã chạy file 1_SQL trước ngày 06/12/2026 và gặp lỗi 'permission denied for table')
+
+-- ---------- 8. CẤP QUYỀN CHO APP (bắt buộc với dự án Supabase tạo từ 2026) ----------
+-- Supabase không còn tự mở bảng mới cho app; quyền xem/sửa từng dòng vẫn do RLS ở trên quyết định.
+
+grant usage on schema public to anon, authenticated, service_role;
+
+grant select, insert, update, delete on table
+  public.teams, public.profiles, public.user_secrets, public.team_members,
+  public.patients, public.documents
+to authenticated, service_role;
+
+grant execute on function
+  public.is_member(uuid), public.is_owner(uuid), public.is_member_path(text), public.shares_team(uuid),
+  public.create_team(text), public.join_team(text),
+  public.regenerate_join_code(uuid), public.regenerate_ingest_token()
+to authenticated, service_role;
