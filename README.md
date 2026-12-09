@@ -1,4 +1,4 @@
-# Hồ sơ BN – Hội chẩn U xương
+# Hồ sơ BN – Hội chẩn U xương (bản 2.10 – không dùng AI)
 
 Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**: không dùng AI, không mất phí theo lượt. Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
@@ -9,15 +9,117 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
 3. Màn **Đánh dấu ảnh**:
    - **Bệnh nhân**: chọn BN có sẵn (gõ tìm, không cần dấu), hoặc **Tạo bệnh nhân mới** ngay tại đây.
    - **Đánh dấu tất cả là…**: bấm 1 nút để gán cùng loại cho cả lô (vd tất cả là MRI).
-   - Mỗi ảnh có hàng nút **XQ · MRI · CLVT phổi · Xạ hình · GPB · Hội chẩn · Khác**: bấm để tích, bấm lại để bỏ. Chạm ảnh để xem lớn, × để bỏ ảnh khỏi lô.
+   - Mỗi ảnh có hàng nút **Lâm sàng · XQ · MRI · CLVT · CLVT phổi · Xạ hình · GPB · Hội chẩn · Khác**: bấm để tích, bấm lại để bỏ. Chạm ảnh để xem lớn, × để bỏ ảnh khỏi lô.
    - (Tuỳ chọn) **Ngày chụp** áp cho cả lô.
    - **Lưu** → ảnh vào đúng mục trong hồ sơ BN.
 4. Ảnh chưa tích loại nằm ở mục **Chưa phân loại** trong hồ sơ; chạm ảnh để tích sau.
 5. Không chọn BN → ảnh vào **Hộp thư**; ở đó tích loại và bấm **Xếp vào BN…** (hoặc **Xếp cả lô…**).
 6. Trong hồ sơ BN: chạm ảnh để sửa loại, ghi **Kết luận** (hiện trên slide), ngày, vị trí, ghi chú, chuyển sang BN khác.
-   **Trình chiếu** (vuốt / phím mũi tên) và **PowerPoint** (slide tiêu đề → bảng tóm tắt kết luận → mỗi ảnh 1 slide, sắp theo mục XQ → MRI → CLVT phổi → Xạ hình → GPB → Hội chẩn → Khác).
+   **Trình chiếu** (vuốt / phím mũi tên) và **PowerPoint**, nền trắng:
+   - **Slide đầu:** họ tên, **tuổi**, giới, PID và **Bệnh sử**. Bệnh sử dài tự sang slide “Bệnh sử (tiếp)”, chữ không nhỏ hơn 14pt.
+   - Bảng tóm tắt kết luận các ảnh (nếu có ghi kết luận).
+   - Mỗi ảnh 1 slide, xếp **theo ngày chụp / KQ (cũ → mới)**; cùng ngày thì theo loại **Lâm sàng → XQ → MRI → CLVT → CLVT phổi → Xạ hình → GPB → Hội chẩn → Khác**; ảnh chưa có ngày đặt cuối (theo loại).
+   - **Slide cuối:** **Chẩn đoán** và **Hướng điều trị**.
+7. Hồ sơ BN gồm: họ tên, ngày sinh / năm sinh (app tự tính tuổi), giới, PID, chẩn đoán, **bệnh sử**, **hướng điều trị**, ghi chú.
 
 Đang ở trang 1 BN mà bấm **+**: app chọn sẵn BN đó (bấm × cạnh tên để bỏ chọn).
+
+### Video bệnh nhân (bản 2.9)
+- **Thêm video:** nút **Thêm ảnh / video** → *Chọn ảnh / video từ thư viện* hoặc *Quay video bệnh nhân*; trên máy tính có thể kéo – thả file video vào app.
+  Video mặc định được tích loại **Lâm sàng** (đổi được), hiện thời lượng và dung lượng ngay ở màn đánh dấu; bấm vào để xem trước.
+- **Tự nén trên máy:** video lớn hơn 8 MB hoặc không phải MP4 (vd `.mov` HEVC của iPhone) được nén về **MP4 H.264, tối đa 720p**
+  (khoảng 15 MB/phút; video dài thì hạ chất lượng để vừa). Video MP4 nhỏ (vd video lưu từ Zalo) giữ nguyên.
+  Video quay dọc giữ đúng chiều (kể cả khi chiếu bằng PowerPoint). Việc nén chạy trên máy, không gửi video đi đâu ngoài kho của nhóm.
+- **Giới hạn:** gói Supabase miễn phí cho tối đa **50 MB mỗi tệp** và **1 GB tổng**. Video sau khi nén vẫn quá 50 MB → app báo cắt ngắn video rồi thêm lại.
+  Máy/trình duyệt không nén được thì app giữ video gốc nếu ≤ 50 MB.
+- **Xem:** chạm ô có nút ▶ để phát (có nút toàn màn hình). Trình chiếu trong app phát video ngay trên slide.
+- **PowerPoint:** khi bệnh nhân có video, bảng xuất có ô **Nhúng video vào file** (bấm ▶ trên slide để phát). Bỏ chọn thì chỉ chèn ảnh bìa (file nhẹ).
+- **Biên bản Word:** video có *Mô tả / kết luận* được liệt kê trong cận lâm sàng dạng `- Lâm sàng (video) (ngày): …`.
+- Video không dùng tự đọc chữ, xoay, hay quét tạo BN.
+- Video có mặt bệnh nhân là dữ liệu nhạy cảm: nên xin đồng ý của bệnh nhân khi quay / lưu.
+
+### Xoay ảnh (bản 2.8)
+- **Khi thêm ảnh** (màn đánh dấu): bấm nút **⟳** ở góc ảnh để xoay phải 90° (bấm nhiều lần để xoay tiếp). Ảnh được lưu theo hướng đã xoay.
+- **Ảnh đã lưu:** mở ảnh → nút **⟲ / ⟳** cạnh dòng “Bấm vào ảnh để xem lớn…”. App **tự lưu** sau khoảng 1 giây (bấm nhiều lần chỉ lưu 1 lần);
+  ảnh thu nhỏ, trình chiếu, PowerPoint và tự đọc chữ đều dùng ảnh đã xoay. Ảnh đã xoay có thể “Tự đọc từ ảnh” lại.
+- **Khung xem ảnh lớn:** nút **⟲ / ⟳** góc trên (phím **R** xoay phải, **Shift+R** xoay trái). Đóng khung xem thì hướng xoay được áp vào ảnh
+  (ảnh đã lưu: lưu luôn vào hồ sơ; ảnh đang thêm: áp dụng khi bấm Lưu).
+- Mỗi lần xoay, app luôn xoay từ ảnh hiện có nên chất lượng gần như không đổi; muốn trả lại thì xoay ngược lại.
+
+### Xuất biên bản hội chẩn ra Word (bản 2.7)
+Trong hồ sơ BN bấm **Biên bản HC** → chọn **ngày hội chẩn** (mặc định hôm nay) → **Tạo file Word** → **Tải xuống** (iPhone: **Lưu / Gửi file…**).
+File tên dạng `PID-năm.BBHC.BN.docx` (vd `08401301-2026.BBHC.BN.docx`), mở bằng Word để sửa rồi in.
+- **Họ tên, PID, ngày sinh, giới** lấy từ hồ sơ. **BS đề xuất** = chức danh + họ tên của người bấm xuất (sửa ở Cài đặt → Tài khoản).
+- **Bệnh sử và kết quả khám lâm sàng/cận lâm sàng:** nội dung ô **Bệnh sử** (mỗi dòng 1 đoạn), tiếp theo là **Cận lâm sàng:** liệt kê kết luận từng ảnh theo ngày chụp,
+  dạng `- MRI đùi phải (12/11/2026): …`. Ảnh chưa có kết luận thì không liệt kê.
+- **Chẩn đoán** ← ô Chẩn đoán · **Giải phẫu bệnh** ← kết luận các ảnh loại GPB · **Kế hoạch điều trị** ← ô **Hướng điều trị** (mỗi dòng 1 đoạn).
+- Ô không có dữ liệu in `…………………` để viết tay.
+
+**Mẫu biên bản – làm 1 lần cho cả nhóm:** lần đầu bấm Biên bản HC, app xin file mẫu → chọn `Mau_bien_ban_hoi_chan.docx` (bản mẫu của Trung tâm đã gắn sẵn các ô).
+Mẫu lưu trong kho riêng của nhóm trên Supabase (không đưa lên GitHub). Thay / tải mẫu về: **Cài đặt → Mẫu biên bản hội chẩn**.
+Muốn sửa mẫu (đổi thành phần hội chẩn, thêm ô…): tải mẫu về, sửa trong Word, giữ các ô dạng `{{HO_TEN}}`, rồi **Thay mẫu khác**.
+Các ô dùng được: `{{HO_TEN}}`, `{{PID}}`, `{{NGAY_SINH}}`, `{{TUOI}}`, `{{GIOI_TINH}}`, `{{BENH_SU}}`, `{{CAN_LAM_SANG}}`, `{{CHAN_DOAN}}`, `{{GIAI_PHAU_BENH}}`,
+`{{KE_HOACH}}`, `{{GHI_CHU}}`, `{{BS_DE_XUAT}}`, `{{NGAY}}`, `{{THANG}}`, `{{NAM}}`, `{{NGAY_HOI_CHAN}}` (danh sách kèm giải thích có trong Cài đặt).
+Ô đứng riêng 1 dòng được tách theo từng dòng của hồ sơ. Ô ở **cuối dòng sau nhãn** (vd `Kế hoạch điều trị: {{KE_HOACH}}`): dữ liệu 1 dòng nằm ngay sau nhãn,
+nhiều dòng thì mỗi dòng xuống dòng ngay dưới nhãn (bản 2.7.1). Ô nằm giữa câu được gộp thành 1 dòng. Một ô dùng được nhiều chỗ (vd `{{BS_DE_XUAT}}` cho cả BS đề xuất và Thư ký).
+
+### Xem ảnh lớn: phóng to, thu nhỏ, cuộn (bản 2.6)
+Bấm vào ảnh (trong hồ sơ, Hộp thư hoặc màn đánh dấu) để mở khung xem lớn. Ảnh mở **trọn trong màn hình**.
+- **Toàn ảnh**: thấy cả tờ. **Vừa ngang**: ảnh rộng bằng màn hình (tối đa 125%), **lăn chuột xuống** để đọc tiếp phần dưới. App nhớ chế độ anh chọn cho lần mở sau.
+- **−  /  +**: thu nhỏ / phóng to; bấm vào số **%** để về cỡ gốc 100%.
+- Máy tính: **Ctrl + lăn chuột** (Mac: **⌘ + lăn** hoặc chụm 2 ngón trên touchpad) để phóng to đúng chỗ con trỏ; **bấm đúp** vào ảnh để phóng to tại chỗ, bấm đúp lần nữa để trở lại; **giữ chuột kéo** hoặc dùng **thanh cuộn** để di chuyển.
+  Phím tắt: **+ / −**, **0** toàn ảnh, **W** vừa ngang, **1** cỡ gốc, **Esc** đóng.
+- iPhone: **chụm 2 ngón** để phóng to, **chạm đúp** để phóng to tại chỗ, kéo 1 ngón để di chuyển.
+- Đóng: nút **×**, phím **Esc**, hoặc bấm vào nền tối ngoài ảnh.
+
+### Tự đọc ngày chụp / KQ + ô ngày trên máy tính (bản 2.5)
+- Khi tự đọc ảnh, app tìm cả **ngày chụp / ngày kết quả** và điền vào ô **Ngày chụp / KQ** (chỉ khi ô còn trống).
+- **Chỉ nhận ngày từ năm 2018 đến hôm nay**; bỏ qua ngày đứng sau nhãn *Ngày sinh / Sinh ngày / Năm sinh / DOB / NS* (kể cả trẻ sinh sau 2018),
+  ngày trên thẻ BHYT / CCCD, ngày trong tương lai, ngày không có thật (31/02…).
+- Ưu tiên: ngày có nhãn *chụp / thực hiện / làm / khám / KQ / hội chẩn / lấy mẫu / study date* → ngày ký *“…, ngày 12 tháng 11 năm 2026”* → các ngày khác (lấy ngày muộn nhất).
+  Nhận các dạng 12/11/2026, 12-11-26, 2026-11-12, 12-Nov-2026, 20261112 (in trên phim).
+- Nút **Đọc từ ảnh** trong ảnh giờ điền cả kết luận và ngày (hỏi trước khi thay ngày đang có).
+- **Ô ngày trên máy tính** hiện dạng **dd/MMM/yyyy** (vd 12/Nov/2026); gõ tay được 12/11/2026, 12/Nov/2026, 12112026… hoặc bấm biểu tượng lịch. Trên iPhone vẫn dùng ô ngày của máy.
+
+### Dán ảnh chụp màn hình từ máy tính (bản 2.4)
+1. Mở app trên máy tính (Safari / Chrome), đăng nhập như trên iPhone.
+2. Chụp vùng màn hình **vào clipboard**: Mac **⌘ + Control + Shift + 4** rồi kéo chọn vùng · Windows **Win + Shift + S**.
+   (Hoặc chuột phải vào ảnh trên web / Zalo PC → *Sao chép ảnh*.)
+3. Quay lại app, bấm **⌘V** (Windows **Ctrl+V**) ở **bất kỳ đâu** → màn **Đánh dấu ảnh** mở ra.
+   Đang ở trang 1 BN thì BN đó được chọn sẵn. Đang mở màn Đánh dấu thì ảnh được **thêm vào lô đang làm** – cứ chụp rồi dán liên tiếp.
+4. Hoặc bấm **+ → Dán ảnh từ clipboard**, hay nút **Dán ảnh** trong màn Đánh dấu (trình duyệt có thể hỏi cho phép đọc clipboard).
+5. Cũng có thể **kéo – thả** file ảnh từ Finder / màn hình nền vào cửa sổ app.
+Ảnh dán vào vẫn được tự đọc “Kết luận”, quét họ tên / PID như ảnh thường. Trên iPhone: chụp màn hình → chạm ảnh thu nhỏ → Sao chép → vào app bấm **+ → Dán ảnh từ clipboard**.
+
+### Tự đọc “Kết luận” trên ảnh (bản 2.3)
+Khi lưu ảnh, app đọc chữ trên ảnh (ngay trên iPhone, miễn phí), tìm mục **“Kết luận”** rồi tự điền vào ô **Kết luận** của đúng ảnh đó.
+- Bật / tắt bằng ô **“Tự đọc phần Kết luận trên ảnh”** ở màn Đánh dấu ảnh (app nhớ lựa chọn). Ảnh **Lâm sàng** không đọc.
+- App đọc lần lượt sau khi lưu xong, mỗi ảnh vài giây. Anh có thể đóng bảng tiến trình; app vẫn đọc tiếp.
+- Nhận các kiểu: *KẾT LUẬN:*, *Kết luận hội chẩn:*, *KẾT LUẬN (CHẨN ĐOÁN GIẢI PHẪU BỆNH):*, *4. Kết luận*, *Conclusion/Impression*;
+  lấy cả kết luận nhiều dòng / gạch đầu dòng; tự dừng ở *Đề nghị, Ý kiến, Hướng điều trị, Bác sĩ…, “Hà Nội, ngày…”*, chữ ký, dòng chấm.
+- **Không ghi đè** kết luận đã có. Ảnh không có chữ “Kết luận” (ảnh phim) thì để trống.
+- Đọc lại 1 ảnh: chạm ảnh → nút **Đọc từ ảnh** cạnh ô Kết luận → kiểm tra → **Lưu**.
+- Ảnh cũ chưa có kết luận: trang hồ sơ BN hiện dải **“N ảnh chưa có kết luận – Tự đọc từ ảnh”**.
+- Chữ đọc từ ảnh có thể sai vài ký tự (nhất là chữ in đậm, ảnh mờ) – **luôn liếc kiểm tra trước khi hội chẩn**.
+
+Trên slide: ảnh nằm bên trái, khung **KẾT LUẬN** bên phải, chữ đậm **cỡ lớn nhất vừa khung (tối đa 28pt)**; ghi chú (nếu có) in nghiêng bên dưới.
+Kết luận cũng được tổng hợp vào slide **Tóm tắt cận lâm sàng**.
+
+### Quét họ tên / ngày sinh / PID từ ảnh để tạo BN mới (bản 2.1)
+App **đọc chữ ngay trên iPhone** (công cụ mã nguồn mở Tesseract): miễn phí, ảnh không gửi đi đâu.
+Lần đầu dùng, máy tải công cụ đọc chữ + dữ liệu tiếng Việt (~5 MB, chỉ 1 lần; dùng Wi-Fi cho nhanh).
+- **Màn Đánh dấu ảnh** → **Quét họ tên / PID từ ảnh để tạo BN** → chọn ảnh có thông tin (phiếu kết quả, giấy chuyển viện, biên bản hội chẩn).
+- **Ảnh trong Hộp thư hoặc trong hồ sơ** → chạm ảnh → **Quét tạo / tìm BN**. Ảnh tự xếp vào BN đó; app hỏi có xếp luôn các ảnh cùng lô không.
+- **Bệnh nhân mới** (nút + ở danh sách BN) → **Quét họ tên / ngày sinh / PID từ ảnh** → chọn ảnh trong máy.
+
+Sau khi đọc:
+- Nếu **trùng PID**, hoặc trùng **họ tên + năm sinh** với hồ sơ đã có → app đưa hồ sơ đó ra để **dùng lại** (tránh tạo trùng).
+- Nếu chưa có → mở form **Bệnh nhân mới** đã điền sẵn họ tên, ngày sinh, năm sinh, giới, PID. **Luôn kiểm tra lại trước khi bấm Tạo hồ sơ.**
+- Mục **“Chữ đọc được từ ảnh”** hiện toàn bộ chữ app đọc được, để chép phần app chưa tự điền.
+
+App nhận các nhãn hay gặp: *Họ và tên / Họ tên (người bệnh) / Người bệnh / Bệnh nhân / Patient name*; *Ngày sinh / Sinh ngày / Năm sinh / DOB / Tuổi*;
+*PID / Mã BN / Mã người bệnh / Mã y tế / Số hồ sơ / Mã lưu trữ / ID*; *Giới tính*. Ảnh phim chỉ in tên ở góc (không có nhãn) thì app đoán tên và ghi chú “đoán”.
+Đọc tốt nhất với ảnh chụp thẳng, rõ, đủ sáng; chữ viết tay thường không đọc được.
 
 ## Thành phần
 
@@ -25,8 +127,10 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
 |---|---|
 | `index.html`, `app.js`, `styles.css`, `manifest.webmanifest`, `icons/` | Giao diện (đưa lên GitHub Pages) |
 | `config.js` | **Anh sửa** – địa chỉ + khoá công khai của Supabase |
+| `ocr.js` | Đọc chữ trên ảnh + tách họ tên / ngày sinh / PID (bản 2.1) |
+| `bbhc.js` | Điền mẫu biên bản hội chẩn Word (bản 2.7) |
+| `video.js` | Đọc thông tin, ảnh bìa và nén video trên máy (bản 2.9) |
 | `supabase/schema.sql` = `supabase/1_SQL_chep_vao_Supabase.txt` | Cơ sở dữ liệu + phân quyền (chạy 1 lần). Mở bản `.txt` để chép |
-| `supabase/functions/ingest/index.ts` = `supabase/2_Ham_ingest_chep_vao_Supabase.txt` | *(Tuỳ chọn)* nhận ảnh gửi thẳng từ Zalo qua Phím tắt iOS. Mở bản `.txt` để chép |
 
 Máy chủ: **Supabase** gói miễn phí (đăng nhập, cơ sở dữ liệu, kho ảnh riêng tư). Không cần tài khoản AI.
 
@@ -44,7 +148,7 @@ Máy chủ: **Supabase** gói miễn phí (đăng nhập, cơ sở dữ liệu, 
    (Muốn mở chính `schema.sql`: bấm chuột phải → **Mở bằng** → **TextEdit**.)
 2. Trong TextEdit bấm **⌘A** (chọn tất cả) → **⌘C** (sao chép). Dòng đầu tiên phải là `-- ====…` và có dòng `HỒ SƠ BN – HỘI CHẨN U XƯƠNG`.
 3. Supabase: menu trái **SQL Editor** → **New query** → bấm vào ô soạn thảo → **⌘V** (dán) → **Run** → thấy “Success” là xong.
-   (Đã chạy bản cũ có AI rồi thì chạy lại file mới cũng được, không mất dữ liệu.)
+   (Chạy lại file nhiều lần cũng được, không mất dữ liệu. File đã có phần **cấp quyền** ở cuối – Supabase từ 2026 bắt buộc phần này.)
 
 ### Bước 3 – Điền cấu hình cho app
 Cần **2 giá trị khác nhau**, nằm ở 2 chỗ khác nhau trong Supabase:
@@ -66,105 +170,33 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 3. **Không** dán secret key (`sb_secret_…`) hay *service_role* key vào đây.
 4. Lưu (**⌘S**). Nếu TextEdit hỏi định dạng, chọn giữ đuôi **.js**, không đổi sang .rtf.
 
-### Bước 4 – (Tuỳ chọn) Gửi thẳng từ Zalo bằng Phím tắt iOS
-Bỏ qua bước này nếu chỉ dùng cách “Lưu ảnh → chọn trong app”.
-1. Supabase: **Edge Functions** → **Deploy a new function** → **Via Editor** → tên đúng là **`ingest`** → xoá mã mẫu → mở file **`supabase/2_Ham_ingest_chep_vao_Supabase.txt`** bằng TextEdit, **⌘A**, **⌘C**, dán vào → **Deploy**.
-   (File này giống hệt `functions/ingest/index.ts`; dùng bản `.txt` vì đuôi `.ts` trên Mac hay bị mở bằng trình xem video.)
-2. Tắt xác thực JWT cho hàm vừa tạo. Hàm `ingest` **chỉ có sau khi làm xong bước 4.1**; nó nằm trên trang Supabase của anh, không phải file trên máy:
-   - Menu bên trái Supabase → **Edge Functions** → danh sách hàm → bấm vào tên **`ingest`**.
-   - Mở tab **Details** (chi tiết / cài đặt của hàm).
-   - Tìm công tắc **Verify JWT** (có bản ghi *Enforce JWT verification* hoặc *Verify JWT with legacy secret*) → gạt sang **tắt** → **Save**.
-   (Lý do: Phím tắt iOS không có phiên đăng nhập; hàm tự kiểm tra mã cá nhân của từng bác sĩ.)
-3. Tạo Phím tắt trên iPhone: làm **sau Bước 6** (cần app đã chạy và anh đã đăng nhập, đã có nhóm) – xem **Bước 7** bên dưới.
-4. *Chỉ khi trước đây đã cài bản có AI* (đã tạo hàm `classify`). Chưa từng tạo thì bỏ qua:
-   - **Edge Functions** → bấm **`classify`** → tab **Details** → kéo xuống cuối → **Delete function** → xác nhận.
-   - **Edge Functions** → **Secrets** → dòng **`ANTHROPIC_API_KEY`** → biểu tượng thùng rác → xác nhận.
-   - (Nếu đã tạo khoá ở console.anthropic.com: vào **API Keys** → xoá khoá đó.)
-
-### Bước 5 – Đưa app lên mạng (GitHub Pages)
+### Bước 4 – Đưa app lên mạng (GitHub Pages)
 1. GitHub → tạo repo mới, vd **`hoso-bn`** (Public cũng được: code không chứa bí mật, dữ liệu được bảo vệ bằng phân quyền trong database).
-2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
-   (Cập nhật từ bản cũ: chỉ cần tải đè `app.js`, `styles.css`; giữ nguyên `config.js` đã điền.)
+2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
+   **Cập nhật từ bản 2.9 lên 2.10:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
+   (Đang ở bản cũ hơn 2.9: tải thêm `bbhc.js`, `video.js`, `styles.css`.)
+   (Nếu đang ở bản cũ hơn 2.5: tải thêm `ocr.js`.)
+   Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`.
+   Nếu chưa chạy, app vẫn lưu được hồ sơ nhưng báo trường nào chưa lưu.
+   **Bản vá bảo mật (12/2026):** database tạo từ bản 2.5 trở về trước chạy thêm `supabase/6_SQL_va_loi_bao_mat.txt` (file `1_SQL` mới đã gồm sẵn phần này).
 3. Repo → **Settings → Pages** → *Deploy from a branch* → `main` / `(root)` → Save. Sau 1–2 phút có địa chỉ `https://<tên-github>.github.io/hoso-bn/`.
 4. Supabase: **Authentication → URL Configuration** → **Site URL** = địa chỉ trên (để link xác nhận email / đặt lại mật khẩu mở đúng app).
 5. (Tuỳ chọn) **Authentication → Sign In / Providers → Email**: tắt *Confirm email* nếu muốn đồng nghiệp đăng ký xong dùng ngay.
 
-### Bước 6 – Cài lên iPhone và mời đồng nghiệp
+### Bước 5 – Cài lên iPhone và mời đồng nghiệp
 1. Mở địa chỉ app bằng **Safari** → **Chia sẻ** → **Thêm vào MH chính**. Đăng ký → **Tạo nhóm** (vd “Trung tâm Sarcoma”).
 2. **Cài đặt → Chia sẻ lời mời** (gửi qua Zalo). Đồng nghiệp mở link, đăng ký, mã nhóm điền sẵn. Trưởng nhóm có thể **Đổi mã** và **Xoá** thành viên.
-
-### Bước 7 – (Tuỳ chọn) Tạo Phím tắt “Gửi vào Hồ sơ BN” trên iPhone
-Cần đã làm Bước 4.1 và 4.2. Mỗi bác sĩ làm trên iPhone của mình (vì mỗi người có **mã cá nhân** riêng). Khoảng 5 phút.
-Tên tác vụ ghi theo iPhone tiếng Việt, trong ngoặc là tên tiếng Anh.
-
-**A. Lấy 2 thông tin trong app**
-1. Mở app Hồ sơ BN → **Cài đặt** → mục **Gửi nhanh từ Zalo**.
-2. **Địa chỉ (URL)** – của anh là: `https://qqrlobbkcgabcczhmxhv.supabase.co/functions/v1/ingest`
-3. **Mã cá nhân** → bấm **Hiện** → bấm **Chép** (đã chép vào bộ nhớ tạm). Mã dài 64 ký tự, **giữ bí mật**.
-
-**B. Tạo Phím tắt** – mở app **Phím tắt** (Shortcuts, biểu tượng 2 hình vuông chồng màu hồng-tím):
-1. Tab **Phím tắt** → nút **+** (góc trên phải) → bấm vào tên ở trên cùng → **Đổi tên** → gõ `Gửi vào Hồ sơ BN`.
-2. Bấm biểu tượng **ⓘ** ở dưới cùng → bật **Hiển thị trong Bảng chia sẻ** (Show in Share Sheet) → **Xong**.
-   Đầu phím tắt hiện dòng *“Nhận **Bất kỳ** đầu vào từ **Bảng chia sẻ**”* → bấm chữ **Bất kỳ** → bấm **Xoá tất cả** → chỉ tích **Hình ảnh** → **Xong**.
-3. Ô **Tìm kiếm tác vụ** ở dưới → gõ `lặp lại` → chọn **Lặp lại với Từng mục** (Repeat with Each).
-   Kiểm tra nó ghi *“Lặp lại với từng mục trong **Đầu vào Phím tắt**”*. Nếu không, bấm vào chữ màu xanh → chọn **Đầu vào Phím tắt**.
-   Sẽ có 2 dòng: **Lặp lại với từng mục…** và **Kết thúc Lặp lại**. 3 tác vụ tiếp theo phải nằm **giữa** 2 dòng này
-   (nếu tác vụ mới rơi xuống dưới **Kết thúc Lặp lại**: bấm giữ tác vụ đó và kéo lên trên).
-4. Tìm `chuyển đổi hình ảnh` → **Chuyển đổi Hình ảnh** (Convert Image) → chọn định dạng **JPEG**.
-   Đầu vào phải là **Mục Lặp lại** (Repeat Item) – thường tự điền sẵn.
-5. Tìm `đổi kích cỡ` → **Đổi kích cỡ Hình ảnh** (Resize Image) → bấm số chiều rộng → gõ **2000** → chiều cao để **Tự động**.
-   Đầu vào phải là **Hình ảnh đã chuyển đổi** – thường tự điền sẵn.
-6. Tìm `url` → **Nhận Nội dung của URL** (Get Contents of URL):
-   - Bấm chữ **URL** → dán địa chỉ ở mục A.2.
-   - Bấm mũi tên **›** (Hiện thêm) để mở rộng.
-   - **Phương thức** (Method): đổi **GET** → **POST**.
-   - **Tiêu đề** (Headers) → **Thêm tiêu đề mới**: ô **Khoá** gõ `x-ingest-token`; ô **Văn bản** dán **mã cá nhân** ở mục A.3.
-   - **Nội dung yêu cầu** (Request Body): đổi **JSON** → **Biểu mẫu** (Form) → **Thêm trường mới** → chọn **Tệp** (File):
-     ô **Khoá** gõ `file`; bấm ô **Tệp** → **Chọn Biến** → bấm vào khối **Hình ảnh đã đổi kích cỡ** ở bước 5.
-7. Tìm `thông báo` → **Hiển thị Thông báo** (Show Notification) → gõ `Đã gửi ảnh vào Hồ sơ BN`.
-   Tác vụ này để **dưới** dòng **Kết thúc Lặp lại** (để chỉ báo 1 lần).
-8. Bấm **Xong** (góc trên phải).
-
-Phím tắt hoàn chỉnh trông như sau:
-```
-Nhận Hình ảnh từ Bảng chia sẻ
-Lặp lại với từng mục trong Đầu vào Phím tắt
-    Chuyển đổi Mục Lặp lại sang JPEG
-    Đổi kích cỡ Hình ảnh đã chuyển đổi thành 2000 x Tự động
-    Nhận nội dung của https://qqrlobbkcgabcczhmxhv.supabase.co/functions/v1/ingest
-        (POST · Tiêu đề x-ingest-token = mã cá nhân · Biểu mẫu: file = Hình ảnh đã đổi kích cỡ)
-Kết thúc Lặp lại
-Hiển thị thông báo "Đã gửi ảnh vào Hồ sơ BN"
-```
-
-**C. Dùng thử**
-1. Mở app **Ảnh** → chọn 1–2 ảnh → nút **Chia sẻ** → kéo hàng biểu tượng xuống dưới cùng → **Gửi vào Hồ sơ BN**.
-   (Không thấy: kéo xuống cuối → **Sửa tác vụ** → bật **Gửi vào Hồ sơ BN** để đưa lên trên.)
-2. Lần đầu iPhone hỏi *cho phép kết nối tới …supabase.co* → **Luôn cho phép**.
-3. Thấy thông báo “Đã gửi ảnh vào Hồ sơ BN” → mở app → tab **Hộp thư**: ảnh đã có ở đó → tích loại → **Xếp vào BN…** / **Xếp cả lô…**.
-4. Trong Zalo: mở ảnh → nút **Chia sẻ** / **⋯** → **Chia sẻ qua ứng dụng khác** (nếu có) → **Gửi vào Hồ sơ BN**.
-   Nếu Zalo không hiện bảng chia sẻ của iPhone: bấm giữ ảnh → **Lưu**, rồi làm như bước C.1 từ app Ảnh (chọn được nhiều ảnh một lần).
-
-**Lỗi thường gặp khi dùng Phím tắt**
-| Thông báo | Sửa |
-|---|---|
-| “Mã Phím tắt không đúng” | Chép lại mã cá nhân (A.3) vào ô **Văn bản** của tiêu đề `x-ingest-token` |
-| “Thiếu mã cá nhân” | Khoá tiêu đề phải đúng `x-ingest-token` (chữ thường, có gạch nối) |
-| “Không nhận được ảnh” | Trường biểu mẫu phải là kiểu **Tệp**, khoá đúng `file` |
-| “Ảnh dạng HEIC” | Thiếu bước 4 (Chuyển đổi sang JPEG) hoặc bước 4 nằm ngoài vòng lặp |
-| “Invalid JWT” / lỗi 401 | Chưa tắt Verify JWT cho hàm `ingest` (Bước 4.2) |
-| “Tài khoản chưa vào nhóm nào” | Mở app, tạo hoặc tham gia nhóm trước |
-
-**Chia cho đồng nghiệp:** trong app Phím tắt bấm giữ phím tắt → **Chia sẻ** → **Sao chép liên kết iCloud** → gửi qua Zalo.
-Đồng nghiệp thêm phím tắt, rồi **bắt buộc** thay mã cá nhân trong tiêu đề `x-ingest-token` bằng mã của chính họ (lấy ở mục Cài đặt trong app trên máy họ).
-Trước khi gửi link, nên xoá mã của anh khỏi phím tắt (hoặc sau đó bấm **Đổi mã cá nhân** trong app).
 
 ---
 
 ## Lưu ý
 
-- **Dữ liệu bệnh nhân**: ảnh hồ sơ có định danh là dữ liệu cá nhân nhạy cảm. Ảnh lưu trên máy chủ Supabase (Singapore). Nên trao đổi với phòng CNTT / pháp chế bệnh viện trước khi dùng với dữ liệu thật, và dùng mật khẩu mạnh.
-- **Bảo mật đã có**: kho ảnh riêng tư (link xem ảnh hết hạn sau 1 giờ); mỗi nhóm chỉ thấy dữ liệu của nhóm mình; chỉ người tải lên hoặc trưởng nhóm được xoá ảnh; chỉ người tạo hoặc trưởng nhóm được xoá hồ sơ BN.
+- **Dữ liệu bệnh nhân**: ảnh hồ sơ có định danh là dữ liệu cá nhân nhạy cảm. Ảnh lưu trên máy chủ Supabase ở vùng chọn khi tạo dự án (dự án hiện tại: Seoul, Hàn Quốc). Nên trao đổi với phòng CNTT / pháp chế bệnh viện trước khi dùng với dữ liệu thật, và dùng mật khẩu mạnh.
+- **Bảo mật đã có**: kho ảnh riêng tư (link xem ảnh hết hạn sau 1 giờ); mỗi nhóm chỉ thấy dữ liệu của nhóm mình; chỉ người tải lên hoặc trưởng nhóm được xoá ảnh; chỉ người tạo hoặc trưởng nhóm được xoá hồ sơ BN; hàm kiểm tra quyền nằm ngoài API, người chưa đăng nhập không gọi được hàm nào; mật khẩu được Supabase lưu dạng băm (bcrypt).
+- **Security Advisor của Supabase** (sau bản vá 6) còn 2 loại nhắc, không phải lỗi:
+  - 4 hàm `create_team`, `join_team`, `regenerate_join_code`, `regenerate_ingest_token` gọi được khi đã đăng nhập. Đây là chủ ý: app cần 3 hàm đầu để tạo / vào nhóm và đổi mã nhóm. Mỗi hàm tự kiểm tra người gọi; vào nhóm phải có mã đúng, đổi mã nhóm phải là trưởng nhóm.
+    Hàm `regenerate_ingest_token` còn sót từ tính năng Phím tắt đã gỡ (bản 2.10), app không gọi nữa; để lại không ảnh hưởng gì.
+  - *Leaked password protection* (chặn mật khẩu đã bị lộ) chỉ bật được từ gói Pro.
 - **Chi phí**: gói miễn phí Supabase có 1 GB kho ảnh ≈ 1.500–2.000 ảnh (app tự nén ảnh về cạnh dài 2000 px). Gói miễn phí có thể tạm dừng dự án nếu lâu không có ai dùng – vào supabase.com bấm khôi phục.
 - **Chưa hỗ trợ**: tệp PDF (chụp màn hình trang PDF rồi thêm như ảnh), ảnh DICOM gốc.
 
@@ -173,9 +205,8 @@ Trước khi gửi link, nên xoá mã của anh khỏi phím tắt (hoặc sau 
 | Hiện tượng | Cách xử lý |
 |---|---|
 | “Chưa cấu hình kết nối máy chủ” | Kiểm tra `config.js` đã điền đúng và đã tải lên GitHub |
-| Phím tắt báo “Mã Phím tắt không đúng” | Vào Cài đặt app chép lại mã cá nhân vào Phím tắt |
-| Phím tắt báo “Ảnh dạng HEIC” / “Ảnh quá lớn” | Thêm bước *Chuyển đổi Hình ảnh → JPEG* và *Đổi kích cỡ* (rộng 2000) |
-| Phím tắt báo lỗi 401 “Invalid JWT” | Chưa tắt Verify JWT cho hàm `ingest` (Bước 4.2) |
-| Xem lỗi chi tiết của hàm | Supabase → Edge Functions → `ingest` → **Logs** |
+| Quét ảnh báo “Không tải được công cụ đọc chữ” | Kiểm tra mạng; lần đầu cần tải ~5 MB |
+| Lưu hồ sơ báo “CHƯA lưu được ngày sinh / bệnh sử / hướng điều trị” | Chạy `supabase/4_SQL…` và `supabase/5_SQL…` trong SQL Editor |
+| “permission denied for table …” | Chạy file `supabase/3_SQL_cap_quyen_chay_them.txt` trong SQL Editor (hoặc chạy lại toàn bộ file 1_SQL mới), rồi tải lại app |
 
-Phiên bản 2.0.0
+Phiên bản 2.10.0 · database: bản vá bảo mật 6 (12/2026)

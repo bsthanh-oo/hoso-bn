@@ -17,7 +17,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
@@ -159,7 +159,7 @@ const I = {
 const S = {
   user: null, profile: null, teams: [], team: null,
   members: [], profiles: {}, patients: [], docs: [],
-  secret: null, channel: null, recovering: false, started: false,
+  channel: null, recovering: false, started: false,
   urls: new Map(),          // storage path -> { url, exp }
 };
 let sb = null;
@@ -623,7 +623,7 @@ async function onSignedIn(session) {
 }
 function onSignedOut() {
   if (S.channel) sb.removeChannel(S.channel);
-  Object.assign(S, { user: null, profile: null, teams: [], team: null, members: [], profiles: {}, patients: [], docs: [], secret: null, channel: null, started: false });
+  Object.assign(S, { user: null, profile: null, teams: [], team: null, members: [], profiles: {}, patients: [], docs: [], channel: null, started: false });
   S.urls.clear();
   closeAllSheets();
   history.replaceState(null, '', location.pathname);
@@ -858,7 +858,7 @@ function renderPatient(id) {
 }
 
 // =====================================================================
-//  HỘP THƯ – ảnh chưa xếp vào hồ sơ (vd gửi qua Phím tắt)
+//  HỘP THƯ – ảnh chưa xếp vào hồ sơ (tải lên chưa chọn BN, bỏ gán, hoặc xoá hồ sơ)
 // =====================================================================
 function renderInbox() {
   setTop('Hộp thư', S.team.name);
@@ -866,7 +866,7 @@ function renderInbox() {
   if (!docs.length) {
     $('#view').innerHTML = `<div class="empty">${I.inbox}
       <h3>Hộp thư trống</h3>
-      <p>Ảnh chưa xếp vào hồ sơ bệnh nhân sẽ nằm ở đây<br>(ví dụ ảnh gửi nhanh từ Zalo qua Phím tắt).</p>
+      <p>Ảnh/video chưa xếp vào hồ sơ bệnh nhân sẽ nằm ở đây<br>(ví dụ khi tải lên mà chưa chọn BN, hoặc bỏ gán khỏi hồ sơ).</p>
       <p style="margin-top:16px"><button class="btn primary" data-act="open-upload">${I.plus} Thêm ảnh</button></p></div>`;
     return;
   }
@@ -881,7 +881,7 @@ function renderInbox() {
   for (const [k, list] of groups) {
     const first = list[list.length - 1];
     html += `<div class="batch">
-      <div class="batch-head"><span class="grow"><b>${countLabel(list.map((d) => isVideoDoc(d)))}</b> · ${esc(fmtTime(first.created_at))} · ${esc(who(first.uploaded_by))}${first.source === 'shortcut' ? ' · Phím tắt' : ''}</span>
+      <div class="batch-head"><span class="grow"><b>${countLabel(list.map((d) => isVideoDoc(d)))}</b> · ${esc(fmtTime(first.created_at))} · ${esc(who(first.uploaded_by))}</span>
         ${list.length > 1 ? `<button class="btn sm primary" data-act="assign-batch" data-batch="${esc(k)}">Xếp cả lô…</button>` : ''}</div>
       <div class="card">${list.map((d) => `<div class="doc-card">
         <button class="thumb-btn" data-act="view-doc" data-id="${d.id}">${thumbHtml(d, 'thumb')}</button>
@@ -899,7 +899,6 @@ function renderInbox() {
 function renderSettings() {
   setTop('Cài đặt', S.team.name);
   const isOwner = S.team.role === 'owner';
-  const fnUrl = `${CONFIG.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/ingest`;
   const joinUrl = `${location.origin}${location.pathname}?join=${S.team.join_code}`;
   const members = [...S.members].sort((a, b) => (a.role === 'owner' ? -1 : 1) - (b.role === 'owner' ? -1 : 1));
   $('#view').innerHTML = `
@@ -936,36 +935,6 @@ function renderSettings() {
         ${isOwner && m.user_id !== S.user.id ? `<button class="btn sm danger" data-act="remove-member" data-uid="${m.user_id}">Xoá</button>` : ''}
       </div>`;
     }).join('')}</div>
-
-    <div class="section-title">Gửi nhanh từ Zalo (tuỳ chọn)</div>
-    <div class="card pad stack">
-      <p class="small" style="line-height:1.5">Tạo 1 Phím tắt iOS để nút <b>Chia sẻ</b> của Zalo / Ảnh có mục <b>“Gửi vào Hồ sơ BN”</b>.
-        Ảnh vào thẳng <b>Hộp thư</b> của nhóm <b>${esc(S.team.name)}</b>; sau đó mở app tích loại và xếp vào BN.
-        Cần làm thêm Bước 4 trong hướng dẫn cài đặt (hàm <b>ingest</b>).</p>
-      <label class="field"><span>Địa chỉ (URL)</span><div class="row"><div class="mono grow">${esc(fnUrl)}</div>
-        <button class="btn sm" data-act="copy" data-text="${esc(fnUrl)}">Chép</button></div></label>
-      <label class="field"><span>Mã cá nhân (giữ bí mật)</span><div class="row"><div class="mono grow" id="tok">${S.secret ? esc(S.secret) : '••••••••••••••••'}</div>
-        <button class="btn sm" data-act="show-token">${S.secret ? 'Chép' : 'Hiện'}</button></div></label>
-      <button class="btn sm warn" data-act="regen-token">Đổi mã cá nhân (khi lộ mã)</button>
-      <details class="howto"><summary>Hướng dẫn tạo Phím tắt (làm 1 lần)</summary>
-        <ol>
-          <li>Mở app <b>Phím tắt</b> (Shortcuts) → <b>+</b> → đặt tên <b>Gửi vào Hồ sơ BN</b>.</li>
-          <li>Bấm <b>ⓘ</b> → bật <b>Hiển thị trong Bảng chia sẻ</b> → Xong. Ở dòng đầu “Nhận <b>Bất kỳ</b> đầu vào…” bấm <b>Bất kỳ</b> → Xoá tất cả → chỉ tích <b>Hình ảnh</b>.</li>
-          <li>Thêm tác vụ <b>Lặp lại với Từng mục</b> (Repeat with Each) → <b>Đầu vào Phím tắt</b>.
-            3 tác vụ tiếp theo phải nằm <b>giữa</b> dòng “Lặp lại…” và “Kết thúc Lặp lại” (bấm giữ để kéo).</li>
-          <li>Bên trong vòng lặp: <b>Chuyển đổi Hình ảnh</b> → <b>JPEG</b> (đầu vào: <i>Mục Lặp lại</i>).</li>
-          <li>Thêm <b>Đổi kích cỡ Hình ảnh</b> → Chiều rộng <b>2000</b>.</li>
-          <li>Thêm <b>Nhận Nội dung của URL</b>: dán URL ở trên. Mở rộng: Phương thức <b>POST</b>;
-            Tiêu đề (Headers) → Thêm tiêu đề mới: khoá <b>x-ingest-token</b>, văn bản = <b>mã cá nhân</b>;
-            Nội dung yêu cầu: <b>Biểu mẫu</b> → Thêm trường mới → <b>Tệp</b>, khoá <b>file</b>, bấm ô Tệp → Chọn Biến → <i>Hình ảnh đã đổi kích cỡ</i>.</li>
-          <li>Dưới dòng “Kết thúc Lặp lại”: <b>Hiển thị Thông báo</b> “Đã gửi ảnh vào Hồ sơ BN” → Xong.</li>
-          <li>Lần đầu chạy, iPhone hỏi cho phép kết nối → <b>Luôn cho phép</b>.</li>
-          <li>Dùng: Zalo mở ảnh → <b>Chia sẻ</b> → <b>Gửi vào Hồ sơ BN</b>. Nếu Zalo không hiện bảng chia sẻ của iOS:
-            <b>Lưu ảnh</b> về máy → app <b>Ảnh</b> → chọn nhiều ảnh → Chia sẻ → <b>Gửi vào Hồ sơ BN</b>.</li>
-        </ol>
-        <p class="xs muted">Các ảnh gửi liên tiếp trong ~90 giây được gom thành 1 lô.</p>
-      </details>
-    </div>
 
     <div class="section-title">Mẫu biên bản hội chẩn (Word)</div>
     <div class="card pad stack">
@@ -1521,7 +1490,7 @@ function openDoc(id) {
   if (!d) return;
   const p = d.patient_id ? patientById(d.patient_id) : null;
   const vid = isVideoDoc(d);
-  const by = `Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}`;
+  const by = `Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}`;
   const w = openSheet(typeOf(kindOf(d)).label + (vid ? ' · video' : ''), `
     ${vid ? `<div class="viewer-vid"><video class="viewer-video" controls playsinline preload="metadata"></video></div>
       <div class="vid-err small" hidden></div>
@@ -2309,22 +2278,6 @@ const actions = {
     const { data, error } = await sb.rpc('regenerate_join_code', { t: S.team.id });
     if (error) return toast(error.message);
     S.team.join_code = data; renderView(); toast('Đã đổi mã nhóm');
-  },
-  'show-token': async () => {
-    if (S.secret) {
-      try { await navigator.clipboard.writeText(S.secret); toast('Đã sao chép mã cá nhân'); } catch { prompt('Mã cá nhân:', S.secret); }
-      return;
-    }
-    const { data } = await sb.from('user_secrets').select('ingest_token').eq('user_id', S.user.id).maybeSingle();
-    S.secret = data?.ingest_token || null;
-    if (!S.secret) { const r = await sb.rpc('regenerate_ingest_token'); S.secret = r.data || null; }
-    renderView();
-  },
-  'regen-token': async () => {
-    if (!confirm('Đổi mã cá nhân? Phím tắt đang dùng mã cũ sẽ ngừng hoạt động – cần dán mã mới vào Phím tắt.')) return;
-    const { data, error } = await sb.rpc('regenerate_ingest_token');
-    if (error) return toast(error.message);
-    S.secret = data; renderView(); toast('Đã tạo mã mới');
   },
   'remove-member': async (el) => {
     if (!confirm(`Xoá ${who(el.dataset.uid)} khỏi nhóm?`)) return;
