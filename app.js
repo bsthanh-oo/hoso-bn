@@ -8,6 +8,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { CONFIG as RAW_CONFIG } from './config.js';
 import { scanImage, MIN_EXAM_YEAR } from './ocr.js';
 import { fillDocx, scanDocx, flatten, FIELDS as BB_FIELDS, DOCX_MIME } from './bbhc.js';
+import { isVideoFile, isVideoPath, prepareVideo, probeVideo, fmtMB, fmtDur, videoExt, videoMime } from './video.js';
 
 // Chấp nhận cả khi dán nhầm đuôi /rest/v1/ hoặc dấu / cuối
 const CONFIG = {
@@ -16,7 +17,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.9.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
@@ -125,6 +126,9 @@ function syncDateTexts(root) {
   return true;
 }
 const isImage = (f) => f.type.startsWith('image/') || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name);
+const isVid = (f) => !isImage(f) && isVideoFile(f);
+const isMedia = (f) => isImage(f) || isVideoFile(f);
+const isVideoDoc = (d) => isVideoPath(d?.storage_path);
 
 // ---------- Icon ----------
 const I = {
@@ -146,6 +150,8 @@ const I = {
   word: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 12.5l1.2 5 1.6-4 1.6 4 1.2-5"/></svg>',
   rotl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6"/><path d="M3.5 14a8.5 8.5 0 1 0 2.3-8.4L3 10"/></svg>',
   rotr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20.5 14a8.5 8.5 0 1 1-2.3-8.4L21 10"/></svg>',
+  playf: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+  video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 
@@ -168,7 +174,7 @@ const ocrTried = new Set(LS.get('hoso-ocr-tried-v2', []));
 function markTried(id) { ocrTried.add(id); LS.set('hoso-ocr-tried-v2', [...ocrTried].slice(-3000)); }
 function unmarkTried(id) { if (ocrTried.delete(id)) LS.set('hoso-ocr-tried-v2', [...ocrTried].slice(-3000)); }
 /** Ảnh cần tự đọc: thiếu kết luận hoặc ngày chụp, không phải ảnh lâm sàng, chưa từng thử đọc trên máy này */
-const needsAutoRead = (d) => (!d.summary || !d.exam_date) && kindOf(d) !== 'lam_sang' && !ocrTried.has(d.id);
+const needsAutoRead = (d) => (!d.summary || !d.exam_date) && kindOf(d) !== 'lam_sang' && !isVideoDoc(d) && !ocrTried.has(d.id);
 /** Đọc 1 ảnh; điền "Kết luận" và "Ngày chụp/KQ" nếu ảnh còn trống. Trả về { conclusion, examDate } đã điền */
 async function autoRead(doc, src) {
   const own = !src;
@@ -450,7 +456,10 @@ async function hydrateImages(root = document) {
     if (u) im.src = u;
   }
 }
-const thumbOf = (d) => d.thumb_path || d.storage_path;
+const thumbOf = (d) => d.thumb_path || (isVideoDoc(d) ? '' : d.storage_path);
+/** Ảnh thu nhỏ của 1 tệp (video: ảnh bìa + nút ▶) */
+const thumbHtml = (d, cls = '') => (thumbOf(d) ? `<img${cls ? ` class="${cls}"` : ''} data-path="${esc(thumbOf(d))}" alt="" loading="lazy">`
+  : `<span class="vid-ph ${cls}">${I.video}</span>`) + (isVideoDoc(d) ? `<span class="vbadge">${I.playf}</span>` : '');
 
 // ---------- Dữ liệu ----------
 async function fetchAll(make) {
@@ -825,7 +834,7 @@ function renderPatient(id) {
     ${p.history ? `<div class="pt-block"><h4>Bệnh sử</h4><p>${esc(p.history)}</p></div>` : ''}
     ${p.treatment_plan ? `<div class="pt-block"><h4>Hướng điều trị</h4><p>${esc(p.treatment_plan)}</p></div>` : ''}
     <div class="btn-row" style="margin-top:14px">
-      <button class="btn" data-act="open-upload" data-pid="${p.id}">${I.plus} Thêm ảnh</button>
+      <button class="btn" data-act="open-upload" data-pid="${p.id}">${I.plus} Thêm ảnh / video</button>
       <button class="btn" data-act="slideshow" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.play} Trình chiếu</button>
       <button class="btn primary" data-act="export" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
       <button class="btn" data-act="bbhc" data-id="${p.id}">${I.word} Biên bản HC</button>
@@ -841,7 +850,7 @@ function renderPatient(id) {
     html += `<div class="sec-head"><span class="chip lg ${t.k === 'chua_ro' ? 'tag-warn' : ''}" style="--c:${t.c}">${esc(t.short)}</span>
       <h3 class="grow">${t.k === 'chua_ro' ? 'Chạm ảnh để đánh dấu loại' : esc(t.label)}</h3><span class="count">${list.length}</span></div>
       <div class="gallery">${list.map((d) => `<button class="tile" data-act="view-doc" data-id="${d.id}">
-          <img data-path="${esc(thumbOf(d))}" alt="" loading="lazy">
+          ${thumbHtml(d)}
           <span class="cap">${esc([fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ') || fmtDate(d.created_at))}</span>
         </button>`).join('')}</div>`;
   }
@@ -872,10 +881,10 @@ function renderInbox() {
   for (const [k, list] of groups) {
     const first = list[list.length - 1];
     html += `<div class="batch">
-      <div class="batch-head"><span class="grow"><b>${list.length} ảnh</b> · ${esc(fmtTime(first.created_at))} · ${esc(who(first.uploaded_by))}${first.source === 'shortcut' ? ' · Phím tắt' : ''}</span>
+      <div class="batch-head"><span class="grow"><b>${countLabel(list.map((d) => isVideoDoc(d)))}</b> · ${esc(fmtTime(first.created_at))} · ${esc(who(first.uploaded_by))}${first.source === 'shortcut' ? ' · Phím tắt' : ''}</span>
         ${list.length > 1 ? `<button class="btn sm primary" data-act="assign-batch" data-batch="${esc(k)}">Xếp cả lô…</button>` : ''}</div>
       <div class="card">${list.map((d) => `<div class="doc-card">
-        <button class="thumb-btn" data-act="view-doc" data-id="${d.id}"><img class="thumb" data-path="${esc(thumbOf(d))}" alt=""></button>
+        <button class="thumb-btn" data-act="view-doc" data-id="${d.id}">${thumbHtml(d, 'thumb')}</button>
         <div class="doc-info">
           ${typeChips('tick-doc', d.id, kindOf(d))}
           <div class="doc-actions"><button class="btn sm" data-act="assign-one" data-id="${d.id}">Xếp vào BN…</button></div>
@@ -992,18 +1001,20 @@ function renderSettings() {
 //  THÊM ẢNH: chọn ảnh → chọn BN + tích loại → lưu
 // =====================================================================
 function openUpload(pid = '') {
-  const w = openSheet('Thêm ảnh hồ sơ', `
-    <label class="big-btn">${I.photo}<span>Chọn ảnh từ thư viện</span>
-      <input type="file" accept="image/*" multiple class="vh" data-change="pick-files"></label>
+  const w = openSheet('Thêm ảnh / video hồ sơ', `
+    <label class="big-btn">${I.photo}<span>Chọn ảnh / video từ thư viện</span>
+      <input type="file" accept="image/*,video/*" multiple class="vh" data-change="pick-files"></label>
     <label class="big-btn">${I.camera}<span>Chụp ảnh giấy tờ / phim</span>
       <input type="file" accept="image/*" capture="environment" class="vh" data-change="pick-files"></label>
+    <label class="big-btn">${I.video}<span>Quay video bệnh nhân</span>
+      <input type="file" accept="video/*" capture="environment" class="vh" data-change="pick-files"></label>
     <button type="button" class="big-btn" data-act="paste-clip" style="width:100%;border:0;text-align:left">${I.paste}
       <span>Dán ảnh từ clipboard <span class="kbd">${IS_MAC ? '⌘V' : 'Ctrl+V'}</span></span></button>
-    <p class="small muted" style="line-height:1.5">Mẹo: trong Zalo bấm giữ ảnh → <b>Lưu</b>, rồi chọn nhiều ảnh cùng lúc ở đây.
-      Bước sau anh chọn bệnh nhân và tích loại cho từng ảnh.</p>
+    <p class="small muted" style="line-height:1.5">Mẹo: trong Zalo bấm giữ ảnh / video → <b>Lưu</b>, rồi chọn nhiều tệp cùng lúc ở đây.
+      Bước sau anh chọn bệnh nhân và tích loại cho từng tệp. Video được tự nén (tối đa 720p) trước khi tải lên; mỗi video tối đa 50 MB sau khi nén.</p>
     <p class="small muted" style="line-height:1.5;margin-top:8px"><b>Trên máy tính:</b> chụp vùng màn hình vào clipboard
       (Mac <span class="kbd">⌘⌃⇧4</span> · Windows <span class="kbd">Win+Shift+S</span>), rồi bấm <span class="kbd">${IS_MAC ? '⌘V' : 'Ctrl+V'}</span>
-      ở bất kỳ đâu trong app. Cũng có thể kéo – thả file ảnh vào cửa sổ app.</p>`);
+      ở bất kỳ đâu trong app. Cũng có thể kéo – thả file ảnh / video vào cửa sổ app.</p>`);
   w._pid = pid;
   w._isUpload = true;
 }
@@ -1021,26 +1032,26 @@ function namePasted(f) {
 function imagesFromTransfer(dt) {
   const out = [];
   for (const it of dt?.items || []) {
-    if (it.kind === 'file' && /^image\//.test(it.type)) { const f = it.getAsFile(); if (f) out.push(f); }
+    if (it.kind === 'file' && /^(image|video)\//.test(it.type)) { const f = it.getAsFile(); if (f) out.push(f); }
   }
-  if (!out.length) for (const f of dt?.files || []) if (isImage(f)) out.push(f);
+  if (!out.length) for (const f of dt?.files || []) if (isMedia(f)) out.push(f);
   return out;
 }
 /** Đưa ảnh vào màn Đánh dấu: thêm vào màn đang mở, hoặc mở màn mới */
 function addImages(files, { pasted = false, pid } = {}) {
   if (!S.team || !S.started) return toast('Đăng nhập và vào nhóm trước khi thêm ảnh');
-  let imgs = files.filter(isImage);
-  if (!imgs.length) return toast('Không có ảnh để thêm');
-  if (pasted) imgs = imgs.map(namePasted);
+  let imgs = files.filter(isMedia);
+  if (!imgs.length) return toast('Không có ảnh / video để thêm');
+  if (pasted) imgs = imgs.map((f) => (isVid(f) ? f : namePasted(f)));
   if (R && !R.saving && R.wrap?.isConnected) {
     const room = 40 - R.items.length;
     if (room <= 0) return toast('Mỗi lần tối đa 40 ảnh');
     R.date = $('#rv-date', R.wrap)?.value || R.date;
-    R.items.push(...imgs.slice(0, room).map((f) => ({ id: uid(), f, url: URL.createObjectURL(f), type: '' })));
-    setSheetTitle(R.wrap, `Đánh dấu ${R.items.length} ảnh`);
+    R.items.push(...imgs.slice(0, room).map(makeItem));
+    setSheetTitle(R.wrap, `Đánh dấu ${countLabel(R.items.map((it) => it.video))}`);
     renderReview();
     R.wrap.querySelector('.rv-list')?.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    return toast(`Đã thêm ${Math.min(imgs.length, room)} ảnh`);
+    return toast(`Đã thêm ${countLabel(imgs.slice(0, room).map(isVid))}`);
   }
   const up = [...$('#sheets').children].find((w) => w._isUpload);
   if (up) { pid = pid ?? up._pid; closeSheet(up); }
@@ -1066,13 +1077,37 @@ async function pasteFromClipboard(pid) {
   }
 }
 
+/** "3 ảnh, 1 video" */
+function countLabel(flags) {
+  const v = flags.filter(Boolean).length, a = flags.length - v;
+  return [a && `${a} ảnh`, v && `${v} video`].filter(Boolean).join(', ') || '0 ảnh';
+}
+/** 1 tệp trong màn đánh dấu. Video: đọc thời lượng + chụp ảnh bìa (chạy nền), mặc định loại "Lâm sàng" */
+function makeItem(f) {
+  const it = { id: uid(), f, url: URL.createObjectURL(f), type: '' };
+  if (isVid(f)) {
+    it.video = true; it.type = 'lam_sang';
+    it.probe = probeVideo(f).then((v) => {
+      it.dur = v.duration; it.poster = v.poster;
+      if (v.poster) it.posterUrl = URL.createObjectURL(v.poster);
+      const box = R?.wrap?.querySelector(`.rv-item[data-rid="${it.id}"]`);
+      if (box) {
+        if (it.posterUrl) box.querySelector('.rv-img img')?.setAttribute('src', it.posterUrl);
+        const meta = box.querySelector('.rv-vmeta');
+        if (meta) meta.textContent = [fmtDur(it.dur), fmtMB(f.size)].filter(Boolean).join(' · ');
+      }
+    });
+  }
+  return it;
+}
+const freeItem = (it) => { URL.revokeObjectURL(it.url); if (it.posterUrl) URL.revokeObjectURL(it.posterUrl); };
 function openReview(files, pid = '') {
-  const list = [...files].filter(isImage).slice(0, 40);
-  if (!list.length) return toast('Chỉ hỗ trợ tệp ảnh');
-  R = { pid, items: list.map((f) => ({ id: uid(), f, url: URL.createObjectURL(f), type: '' })), saving: false };
-  R.wrap = openSheet(`Đánh dấu ${R.items.length} ảnh`, '<div id="rv"></div>', {
+  const list = [...files].filter(isMedia).slice(0, 40);
+  if (!list.length) return toast('Chỉ hỗ trợ tệp ảnh hoặc video');
+  R = { pid, items: list.map(makeItem), saving: false };
+  R.wrap = openSheet(`Đánh dấu ${countLabel(R.items.map((it) => it.video))}`, '<div id="rv"></div>', {
     wide: true,
-    onClose: () => { if (R && !R.saving) { R.items.forEach((it) => URL.revokeObjectURL(it.url)); R = null; } },
+    onClose: () => { if (R && !R.saving) { R.items.forEach(freeItem); R = null; } },
   });
   renderReview();
 }
@@ -1088,16 +1123,18 @@ function renderReview() {
         ${p ? `<div class="avatar sm">${esc(avatarText(p.full_name))}</div><span class="grow bold">${esc(ptLabel(p))}</span>`
             : `<span class="grow muted">Chọn bệnh nhân… <span class="xs">(bỏ trống → ảnh vào Hộp thư)</span></span>`}${I.chev}</button>
         ${p ? `<button type="button" class="icon-btn" data-act="review-clear" aria-label="Bỏ chọn bệnh nhân">${I.close}</button>` : ''}</div>
-      ${!p ? `<button type="button" class="btn sm scan-btn" style="margin-top:8px" data-act="review-scan">${I.scan} Quét họ tên / PID từ ảnh để tạo BN</button>` : ''}</div>
+      ${!p && R.items.some((it) => !it.video) ? `<button type="button" class="btn sm scan-btn" style="margin-top:8px" data-act="review-scan">${I.scan} Quét họ tên / PID từ ảnh để tạo BN</button>` : ''}</div>
     <div class="field"><span class="lbl">Đánh dấu tất cả là</span>${typeChips('tick-all', 'all', allType)}</div>
     <div class="rv-add">
-      <label class="btn sm">${I.plus} Thêm ảnh<input type="file" accept="image/*" multiple class="vh" data-change="rv-more"></label>
+      <label class="btn sm">${I.plus} Thêm ảnh / video<input type="file" accept="image/*,video/*" multiple class="vh" data-change="rv-more"></label>
       <button type="button" class="btn sm" data-act="paste-clip">${I.paste} Dán ảnh <span class="kbd">${IS_MAC ? '⌘V' : 'Ctrl+V'}</span></button>
     </div>
-    <div class="rv-list">${R.items.map((it, i) => `<div class="rv-item">
-        <div class="rv-img"><button type="button" class="rv-zoom" data-act="rv-zoom" data-rid="${it.id}" aria-label="Xem lớn"><img src="${it.url}" alt=""></button>
+    <div class="rv-list">${R.items.map((it, i) => `<div class="rv-item" data-rid="${it.id}">
+        <div class="rv-img${it.video ? ' is-video' : ''}"><button type="button" class="rv-zoom" data-act="rv-zoom" data-rid="${it.id}" aria-label="${it.video ? 'Xem video' : 'Xem lớn'}">
+            ${it.video ? `<img src="${it.posterUrl || ''}" alt=""><span class="vbadge">${I.playf}</span>` : `<img src="${it.url}" alt="">`}</button>
           <span class="rv-no">${i + 1}</span>
-          <button type="button" class="rv-rot" data-act="rv-rotate" data-rid="${it.id}" aria-label="Xoay ảnh 90°" title="Xoay phải 90°">${I.rotr}</button>
+          ${it.video ? `<span class="rv-vmeta">${esc([fmtDur(it.dur), fmtMB(it.f.size)].filter(Boolean).join(' · '))}</span>`
+            : `<button type="button" class="rv-rot" data-act="rv-rotate" data-rid="${it.id}" aria-label="Xoay ảnh 90°" title="Xoay phải 90°">${I.rotr}</button>`}
           <button type="button" class="rv-x" data-act="rv-remove" data-rid="${it.id}" aria-label="Bỏ ảnh này">${I.close}</button></div>
         <div class="grow">${typeChips('tick', it.id, it.type)}</div>
       </div>`).join('')}</div>
@@ -1106,7 +1143,7 @@ function renderReview() {
     <label class="field" style="margin-top:6px"><span>Ngày chụp / kết quả <span class="muted">(tuỳ chọn, áp cho tất cả)</span></span>
       ${dateFieldHtml({ id: 'rv-date', value: R.date || '' })}</label>
     ${unmarked ? `<p class="small" style="color:var(--warn);margin-bottom:10px">${unmarked} ảnh chưa tích loại – sẽ nằm ở mục “Chưa phân loại”.</p>` : ''}
-    <button class="btn primary block" data-act="review-save" ${R.items.length ? '' : 'disabled'}>Lưu ${R.items.length} ảnh${p ? ' vào ' + esc(p.full_name) : ' vào Hộp thư'}</button>`;
+    <button class="btn primary block" data-act="review-save" ${R.items.length ? '' : 'disabled'}>Lưu ${countLabel(R.items.map((it) => it.video))}${p ? ' vào ' + esc(p.full_name) : ' vào Hộp thư'}</button>`;
 }
 
 async function loadImage(file) {
@@ -1267,32 +1304,49 @@ async function saveReview() {
   rv.date = $('#rv-date', rv.wrap)?.value || '';
   const p = rv.pid ? patientById(rv.pid) : null;
   const batch = 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
-  setSheetTitle(rv.wrap, `Đang lưu ${rv.items.length} ảnh`);
+  setSheetTitle(rv.wrap, `Đang lưu ${countLabel(rv.items.map((it) => it.video))}`);
   rv.wrap.querySelector('#rv').innerHTML = `
     ${p ? `<p class="small" style="margin-bottom:8px">Vào hồ sơ <b>${esc(p.full_name)}</b></p>` : ''}
-    ${rv.items.map((it) => `<div class="prog-item"><img src="${it.url}" alt=""><span class="chip" style="--c:${typeOf(it.type || 'chua_ro').c}">${esc(typeOf(it.type || 'chua_ro').short)}</span>
+    ${rv.items.map((it) => `<div class="prog-item"><img src="${it.video ? it.posterUrl || '' : it.url}" alt=""><span class="chip" style="--c:${typeOf(it.type || 'chua_ro').c}">${esc(typeOf(it.type || 'chua_ro').short)}</span>
       <span class="grow small" data-st="${it.id}">Đang chờ</span></div>`).join('')}
     <p class="small muted" id="prog-note" style="margin-top:10px">Có thể đóng bảng này – app vẫn tiếp tục lưu.</p>`;
   const setSt = (it, s) => { const el = rv.wrap.querySelector(`[data-st="${it.id}"]`); if (el) el.textContent = s; };
   let ok = 0;
+  let vq = Promise.resolve();                                   // nén video lần lượt từng cái (nặng máy)
+  const inVideoQueue = (fn) => { const r = vq.then(fn); vq = r.catch(() => {}); return r; };
   await pool(rv.items, 3, async (it) => {
     try {
-      setSt(it, 'Đang nén…');
-      const { full, thumb } = await compressImage(it.f);
-      setSt(it, 'Đang tải lên…');
       const base = `${S.team.id}/${it.id}`;
-      const u1 = await sb.storage.from('docs').upload(base + '.jpg', full, { contentType: 'image/jpeg' });
-      if (u1.error) throw u1.error;
-      const u2 = await sb.storage.from('docs').upload(base + '_t.jpg', thumb, { contentType: 'image/jpeg' });
+      let path, thumbOk, note = '';
+      if (it.video) {
+        setSt(it, 'Chờ nén video…');
+        await it.probe;
+        const r = await inVideoQueue(() => prepareVideo(it.f, (pc) => setSt(it, `Đang nén video ${pc}%…`)));
+        note = r.note;
+        const ext = videoExt(r.file);
+        path = `${base}.${ext}`;
+        setSt(it, `Đang tải lên video ${fmtMB(r.file.size)}…`);
+        const u1 = await sb.storage.from('docs').upload(path, r.file, { contentType: r.file.type || videoMime(ext) });
+        if (u1.error) throw u1.error;
+        thumbOk = !!it.poster && !(await sb.storage.from('docs').upload(base + '_t.jpg', it.poster, { contentType: 'image/jpeg' })).error;
+      } else {
+        setSt(it, 'Đang nén…');
+        const { full, thumb } = await compressImage(it.f);
+        setSt(it, 'Đang tải lên…');
+        path = base + '.jpg';
+        const u1 = await sb.storage.from('docs').upload(path, full, { contentType: 'image/jpeg' });
+        if (u1.error) throw u1.error;
+        thumbOk = !(await sb.storage.from('docs').upload(base + '_t.jpg', thumb, { contentType: 'image/jpeg' })).error;
+      }
       const ins = await sb.from('documents').insert({
-        id: it.id, team_id: S.team.id, storage_path: base + '.jpg', thumb_path: u2.error ? null : base + '_t.jpg',
+        id: it.id, team_id: S.team.id, storage_path: path, thumb_path: thumbOk ? base + '_t.jpg' : null,
         batch_id: batch, source: 'app', uploaded_by: S.user.id,
         patient_id: rv.pid || null, doc_type: it.type || 'chua_ro', exam_date: rv.date || null,
       }).select().single();
       if (ins.error) throw ins.error;
       replaceDoc(ins.data);
       ok++;
-      setSt(it, '✓ Đã lưu');
+      setSt(it, '✓ Đã lưu' + (note ? ` · ${note}` : ''));
     } catch (e) {
       console.error(e);
       setSt(it, 'Lỗi: ' + (e.message || e));
@@ -1300,10 +1354,10 @@ async function saveReview() {
   });
   if (R === rv) R = null;
   renderView();
-  setSheetTitle(rv.wrap, ok === rv.items.length ? 'Đã lưu xong' : 'Có ảnh bị lỗi');
+  setSheetTitle(rv.wrap, ok === rv.items.length ? 'Đã lưu xong' : 'Có tệp bị lỗi');
   const note = rv.wrap.querySelector('#prog-note');
   if (note) {
-    note.innerHTML = `Đã lưu <b>${ok}/${rv.items.length}</b> ảnh ${p ? 'vào hồ sơ <b>' + esc(p.full_name) + '</b>' : 'vào <b>Hộp thư</b>'}.`;
+    note.innerHTML = `Đã lưu <b>${ok}/${rv.items.length}</b> tệp ${p ? 'vào hồ sơ <b>' + esc(p.full_name) + '</b>' : 'vào <b>Hộp thư</b>'}.`;
     note.insertAdjacentHTML('afterend', `<div class="btn-row" style="margin-top:12px">
       <button class="btn primary" data-act="go" data-href="${p ? '#/p/' + p.id : '#/inbox'}" data-close="1">${p ? 'Mở hồ sơ' : 'Xem Hộp thư'}</button></div>`);
   }
@@ -1323,7 +1377,7 @@ async function saveReview() {
       setSt(it, '✓ Đã lưu · không đọc được chữ');
     }
   }
-  rv.items.forEach((it) => setTimeout(() => URL.revokeObjectURL(it.url), 3000));
+  rv.items.forEach((it) => setTimeout(() => freeItem(it), 3000));
   if (toRead.length) {
     renderView();
     const msg = nC || nD ? `Đã tự điền: kết luận ${nC}/${toRead.length} ảnh, ngày chụp ${nD}/${toRead.length} ảnh – chạm từng ảnh để kiểm tra lại.`
@@ -1466,15 +1520,20 @@ function openDoc(id) {
   const d = docById(id);
   if (!d) return;
   const p = d.patient_id ? patientById(d.patient_id) : null;
-  const w = openSheet(typeOf(kindOf(d)).label, `
-    <button type="button" class="viewer-btn" data-act="open-full" data-id="${d.id}"><img class="viewer-img" data-path="${esc(d.storage_path)}" alt=""></button>
+  const vid = isVideoDoc(d);
+  const by = `Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}`;
+  const w = openSheet(typeOf(kindOf(d)).label + (vid ? ' · video' : ''), `
+    ${vid ? `<div class="viewer-vid"><video class="viewer-video" controls playsinline preload="metadata"></video></div>
+      <div class="vid-err small" hidden></div>
+      <p class="xs muted" style="margin:6px 2px 12px">Video · ${by}</p>`
+    : `<button type="button" class="viewer-btn" data-act="open-full" data-id="${d.id}"><img class="viewer-img" data-path="${esc(d.storage_path)}" alt=""></button>
     <div class="rot-row">
-      <p class="xs muted grow">Bấm vào ảnh để xem lớn, phóng to và cuộn · Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}
+      <p class="xs muted grow">Bấm vào ảnh để xem lớn, phóng to và cuộn · ${by}
         <span id="rot-st" class="rot-st"></span></p>
       <button type="button" class="btn sm" data-act="doc-rot" data-d="-90" title="Xoay trái 90°" aria-label="Xoay trái 90°">${I.rotl}</button>
       <button type="button" class="btn sm" data-act="doc-rot" data-d="90" title="Xoay phải 90°" aria-label="Xoay phải 90°">${I.rotr}</button>
-    </div>
-    <div class="field"><span class="lbl">Loại ảnh</span><div id="doc-chips">${typeChips('tick-doc', d.id, kindOf(d))}</div></div>
+    </div>`}
+    <div class="field"><span class="lbl">Loại ${vid ? 'video' : 'ảnh'}</span><div id="doc-chips">${typeChips('tick-doc', d.id, kindOf(d))}</div></div>
     <div class="row" style="margin-bottom:12px"><span class="small grow">Hồ sơ: ${p ? `<b>${esc(ptLabel(p))}</b>` : '<i>chưa xếp (Hộp thư)</i>'}</span>
       <button class="btn sm" data-act="assign-one" data-id="${d.id}">${p ? 'Chuyển BN' : 'Xếp vào BN…'}</button></div>
     <form data-form="doc" data-id="${d.id}">
@@ -1482,20 +1541,55 @@ function openDoc(id) {
         <label class="field"><span>Ngày chụp / KQ</span>${dateFieldHtml({ name: 'exam_date', value: d.exam_date || '' })}</label>
         <label class="field"><span>Vị trí</span><input class="input" name="body_part" value="${esc(d.body_part || '')}" placeholder="VD: Đùi trái"></label>
       </div>
-      <div class="field"><div class="row" style="margin-bottom:5px"><span class="lbl grow" style="margin:0">Kết luận <span class="muted">(hiện trên slide)</span></span>
-        <button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh">${I.scan} Đọc từ ảnh</button></div>
+      <div class="field"><div class="row" style="margin-bottom:5px"><span class="lbl grow" style="margin:0">${vid ? 'Mô tả / kết luận' : 'Kết luận'} <span class="muted">(hiện trên slide)</span></span>
+        ${vid ? '' : `<button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh">${I.scan} Đọc từ ảnh</button>`}</div>
         <textarea class="input" name="summary" style="min-height:96px">${esc(d.summary || '')}</textarea>
         <div id="concl-st" class="small muted" style="margin-top:4px"></div></div>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="note" style="min-height:60px">${esc(d.note || '')}</textarea></label>
       <button class="btn primary block">Lưu</button>
     </form>
     <div class="btn-row" style="margin-top:12px">
-      <button class="btn" data-act="doc-scan" data-id="${d.id}">${I.scan} Quét tạo / tìm BN</button>
+      ${vid ? '' : `<button class="btn" data-act="doc-scan" data-id="${d.id}">${I.scan} Quét tạo / tìm BN</button>`}
       ${p ? `<button class="btn" data-act="unassign" data-id="${d.id}">Trả về Hộp thư</button>` : ''}
-      <button class="btn danger" data-act="delete-doc" data-id="${d.id}">Xoá ảnh</button>
+      <button class="btn danger" data-act="delete-doc" data-id="${d.id}">Xoá ${vid ? 'video' : 'ảnh'}</button>
     </div>`, { onClose: () => w._rot?.flush() });
   w._docId = d.id;
-  w._rot = docRotator(d.id, w);
+  if (vid) loadDocVideo(d, w); else w._rot = docRotator(d.id, w);
+}
+/** Gắn video (link ký tạm 1 giờ) + ảnh bìa vào bảng chi tiết; báo rõ nếu trình duyệt không phát được */
+async function loadDocVideo(d, w) {
+  const v = w.querySelector('.viewer-video');
+  const err = w.querySelector('.vid-err');
+  const paths = [d.storage_path, d.thumb_path].filter(Boolean);
+  await ensureUrls(paths);
+  const src = S.urls.get(d.storage_path)?.url;
+  if (d.thumb_path) v.poster = S.urls.get(d.thumb_path)?.url || '';
+  const showErr = () => {
+    err.hidden = false;
+    err.innerHTML = `Trình duyệt này không phát được hình của video (thường là video HEVC của iPhone trên máy tính cũ).
+      <a href="${esc(src || '')}" download>Tải video về</a> để mở bằng ứng dụng khác, hoặc xem trên iPhone.`;
+  };
+  v.addEventListener('error', showErr);
+  v.addEventListener('loadedmetadata', () => { if (!v.videoWidth) showErr(); });   // có tiếng mà không giải mã được hình
+  if (src) v.src = src;
+}
+/** Xem video lớn (màn đánh dấu) */
+function openVideoBox(src, poster = '') {
+  const el = document.createElement('div');
+  el.className = 'lightbox videobox';
+  el.innerHTML = `<div class="lb-top"><span class="lb-hint">Video · bấm ⛶ trên thanh điều khiển để xem toàn màn hình</span>
+      <button type="button" class="icon-btn" data-lb="close" aria-label="Đóng" title="Đóng (Esc)">${I.close}</button></div>
+    <div class="vb-stage"><video controls playsinline autoplay ${poster ? `poster="${esc(poster)}"` : ''} src="${esc(src)}"></video></div>`;
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  const close = () => { el.querySelector('video')?.pause(); el.remove(); document.removeEventListener('keydown', onKey, true); };
+  el.querySelector('[data-lb="close"]').addEventListener('click', close);
+  el.querySelector('.vb-stage').addEventListener('click', (e) => { if (e.target.classList.contains('vb-stage')) close(); });
+  const v = el.querySelector('video');
+  v.addEventListener('loadedmetadata', () => {
+    if (!v.videoWidth) el.querySelector('.lb-hint').textContent = 'Trình duyệt này không phát được hình của video – sau khi lưu, app sẽ thử chuyển sang MP4; hoặc xem trên iPhone.';
+  });
+  document.addEventListener('keydown', onKey, true);
+  document.body.appendChild(el);
 }
 
 // =====================================================================
@@ -1510,12 +1604,12 @@ function patientTitleLines(p, anon = false) {
     plan: (p.treatment_plan || '').trim(),
   };
 }
-const slideCaption = (d) => [typeOf(kindOf(d)).label, fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ');
+const slideCaption = (d) => [typeOf(kindOf(d)).label + (isVideoDoc(d) ? ' (video)' : ''), fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ');
 
 async function startSlideshow(pid) {
   const p = patientById(pid);
   const docs = sortForSlides(docsOf(pid));
-  await ensureUrls(docs.map((d) => d.storage_path));
+  await ensureUrls(docs.flatMap((d) => [d.storage_path, isVideoDoc(d) && d.thumb_path].filter(Boolean)));
   let i = 0;
   const el = document.createElement('div');
   el.className = 'show';
@@ -1543,7 +1637,9 @@ async function startSlideshow(pid) {
     const d = docs[i - 1];
     const u = S.urls.get(d.storage_path)?.url || '';
     el.innerHTML = `<div class="show-top"><h3 class="ellipsis">${esc(slideCaption(d))}</h3><button class="icon-btn" data-show="close">${I.close}</button></div>
-      <div class="show-body"><div class="show-img"><img src="${esc(u)}" alt=""></div>
+      <div class="show-body"><div class="show-img">${isVideoDoc(d)
+        ? `<video src="${esc(u)}" controls playsinline preload="metadata" ${d.thumb_path ? `poster="${esc(S.urls.get(d.thumb_path)?.url || '')}"` : ''}></video>`
+        : `<img src="${esc(u)}" alt="">`}</div>
         ${d.summary || d.note ? `<div class="show-side">${d.summary ? `<h4>Kết luận</h4><div class="concl">${esc(d.summary)}</div>` : ''}
           ${d.note ? `<h4>Ghi chú</h4><div class="note">${esc(d.note)}</div>` : ''}</div>` : ''}</div>
       <div class="show-foot"><button class="btn sm" data-show="prev">‹ Trước</button><span>${i + 1} / ${total}</span>
@@ -1552,6 +1648,7 @@ async function startSlideshow(pid) {
   const go = (k) => { i = Math.max(0, Math.min(last, i + k)); draw(); };
   const close = () => { el.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); };
   const onKey = (e) => {
+    if (e.target?.tagName === 'VIDEO' && (e.key === ' ' || e.key.startsWith('Arrow'))) return;   // phím điều khiển video
     if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') go(1);
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(-1);
     else if (e.key === 'Escape') close();
@@ -1583,9 +1680,27 @@ function loadScript(src) {
     document.head.appendChild(s);
   });
 }
-async function imageForPptx(path) {
+/** Ảnh bìa mặc định cho video chưa có ảnh bìa (PNG 16×9 màu xám đậm) */
+const VIDEO_COVER = (() => {
+  try { const c = document.createElement('canvas'); c.width = 160; c.height = 90; const x = c.getContext('2d'); x.fillStyle = '#1F2D33'; x.fillRect(0, 0, 160, 90);
+    x.fillStyle = '#fff'; x.beginPath(); x.moveTo(68, 30); x.lineTo(98, 45); x.lineTo(68, 60); x.fill(); return c.toDataURL('image/png'); } catch { return ''; }
+})();
+async function videoForPptx(path) {
   const [u] = await ensureUrls([path]);
   const blob = await (await fetch(u)).blob();
+  const extn = (path.match(/\.([a-z0-9]+)$/i)?.[1] || 'mp4').toLowerCase().replace('m4v', 'mp4');
+  const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+  return { dataUrl: `data:video/${extn};base64,${b64}`, extn };
+}
+async function imageForPptx(path, png = false) {
+  const [u] = await ensureUrls([path]);
+  const blob = await (await fetch(u)).blob();
+  if (png) {                                          // ảnh bìa video: PowerPoint cần PNG
+    const im = await loadImage(blob);
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    c.getContext('2d').drawImage(im, 0, 0);
+    return { dataUrl: c.toDataURL('image/png'), w: c.width, h: c.height };
+  }
   const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
   const dim = await new Promise((res) => { const im = new Image(); im.onload = () => res({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = () => res({ w: 4, h: 3 }); im.src = dataUrl; });
   return { dataUrl, ...dim };
@@ -1638,11 +1753,13 @@ function openExport(pid) {
     <p class="small" style="margin-bottom:10px">Tạo file .pptx cho <b>${esc(p.full_name)}</b>: slide đầu (tuổi, giới, PID, bệnh sử) → bảng tóm tắt kết luận (nếu có) → mỗi ảnh 1 slide theo thứ tự mục → slide cuối chẩn đoán & hướng điều trị.</p>
     <label class="check"><input type="checkbox" id="ex-sum" checked> Kèm slide tóm tắt kết luận</label>
     <label class="check"><input type="checkbox" id="ex-anon"> Ẩn họ tên BN (viết tắt) trên slide</label>
+    ${docsOf(p.id).some(isVideoDoc) ? `<label class="check"><input type="checkbox" id="ex-vid" checked> Nhúng ${docsOf(p.id).filter(isVideoDoc).length} video vào file
+      <span class="muted">(bấm ▶ trên slide để phát; file nặng hơn – bỏ chọn thì chỉ chèn ảnh bìa)</span></label>` : ''}
     <p class="xs muted" style="margin:4px 0 12px">Lưu ý: ảnh phim/phiếu kết quả có thể vẫn in tên BN.</p>
     <div id="ex-status" class="small muted"></div>
     <div class="btn-row" id="ex-actions" style="margin-top:12px"><button class="btn primary" data-act="do-export" data-id="${p.id}">${I.ppt} Tạo file</button></div>`);
 }
-async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = () => {}) {
+async function buildPptx(p, { summary = true, anon = false, videos = true } = {}, onProgress = () => {}) {
   await loadScript(PPTX_CDN);
   const docs = sortForSlides(docsOf(p.id));
   const pptx = new window.PptxGenJS();
@@ -1688,7 +1805,7 @@ async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = 
     s.addText('Tóm tắt cận lâm sàng', { x: 0.4, y: 0.25, w: 12.5, h: 0.6, fontSize: 24, bold: true, color: DARK, fontFace: F });
     const H = (t) => ({ text: t, options: { bold: true, fill: { color: 'E3F0F2' }, color: DARK } });
     s.addTable([[H('Loại'), H('Ngày'), H('Vị trí'), H('Kết luận / ghi chú')],
-      ...rows.map((d) => [typeOf(kindOf(d)).label, fmtDate(d.exam_date), d.body_part || '', [d.summary, d.note].filter(Boolean).join('\n')])], {
+      ...rows.map((d) => [typeOf(kindOf(d)).label + (isVideoDoc(d) ? ' (video)' : ''), fmtDate(d.exam_date), d.body_part || '', [d.summary, d.note].filter(Boolean).join('\n')])], {
       x: 0.4, y: 1.0, w: 12.5, colW: [2.0, 1.3, 2.2, 7.0], fontSize: 12, fontFace: F, color: '1F2D33', valign: 'top',
       border: { type: 'solid', pt: 0.5, color: 'C9D3D8' }, autoPage: true, autoPageRepeatHeader: true, autoPageHeaderRows: 1, newSlideStartY: 0.5,
     });
@@ -1697,8 +1814,14 @@ async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = 
   let k = 0;
   for (const d of docs) {
     onProgress(++k, docs.length);
-    let img;
-    try { img = await imageForPptx(d.storage_path); } catch { continue; }
+    const vid = isVideoDoc(d);
+    let img, media = null;
+    try {
+      if (vid) {
+        img = d.thumb_path ? await imageForPptx(d.thumb_path, true) : { dataUrl: VIDEO_COVER, w: 16, h: 9 };
+        if (videos) media = await videoForPptx(d.storage_path).catch((e) => { console.warn(e); return null; });
+      } else img = await imageForPptx(d.storage_path);
+    } catch { continue; }
     s = pptx.addSlide();
     const t = typeOf(kindOf(d));
     s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 0.14, h: 7.5, fill: { color: t.c.slice(1) }, line: { color: t.c.slice(1) } });
@@ -1708,7 +1831,13 @@ async function buildPptx(p, { summary = true, anon = false } = {}, onProgress = 
     const hasSide = !!(concl || note);
     // Có kết luận: ảnh bên trái, khung KẾT LUẬN rộng bên phải, chữ to nhất vừa khung (28 → 12pt)
     const box = hasSide ? { x: 0.4, y: 0.95, w: 7.3, h: 6.25 } : { x: 0.4, y: 0.95, w: 12.5, h: 6.25 };
-    s.addImage({ data: img.dataUrl, ...fitBox(img.w, img.h, box) });
+    const pos = fitBox(img.w, img.h, box);
+    if (media) s.addMedia({ type: 'video', data: media.dataUrl, extn: media.extn, cover: img.dataUrl, ...pos });
+    else {
+      s.addImage({ data: img.dataUrl, ...pos });
+      if (vid) s.addText('▶ Video – xem trong app Hồ sơ BN', { x: pos.x, y: pos.y + pos.h - 0.5, w: pos.w, h: 0.5, fontSize: 13, bold: true,
+        color: 'FFFFFF', fill: { color: '000000', transparency: 35 }, align: 'center', fontFace: F });
+    }
     if (hasSide) {
       const PX = 7.95, PW = 4.95, IX = PX + 0.25, IW = PW - 0.5;
       s.addShape(pptx.ShapeType.roundRect, { x: PX, y: 0.95, w: PW, h: 6.25, rectRadius: 0.12, fill: { color: 'F1F5F7' }, line: { color: 'DCE4E8', width: 0.75 } });
@@ -1833,7 +1962,7 @@ function bbhcValues(p, dateISO) {
   const [y, m, d] = dateISO.split('-');
   const docs = sortForSlides(docsOf(p.id));
   const textOf = (x) => flatten(x.summary || x.note || '');
-  const head = (x) => [BB_LABEL[kindOf(x)], x.body_part].filter(Boolean).join(' ') + (x.exam_date ? ` (${fmtDate(x.exam_date)})` : '');
+  const head = (x) => [BB_LABEL[kindOf(x)] + (isVideoDoc(x) ? ' (video)' : ''), x.body_part].filter(Boolean).join(' ') + (x.exam_date ? ` (${fmtDate(x.exam_date)})` : '');
   const cls = docs.filter(textOf).map((x) => `- ${head(x)}: ${textOf(x)}`);
   const gpb = docs.filter((x) => kindOf(x) === 'gpb' && textOf(x));
   return {
@@ -1938,15 +2067,16 @@ const actions = {
   'rv-remove': (el) => {
     if (!R) return;
     const it = R.items.find((x) => x.id === el.dataset.rid);
-    if (it) URL.revokeObjectURL(it.url);
+    if (it) freeItem(it);
     R.items = R.items.filter((x) => x.id !== el.dataset.rid);
     R.date = $('#rv-date', R.wrap)?.value || R.date;
     if (!R.items.length) return closeSheet(R.wrap);
-    setSheetTitle(R.wrap, `Đánh dấu ${R.items.length} ảnh`);
+    setSheetTitle(R.wrap, `Đánh dấu ${countLabel(R.items.map((it) => it.video))}`);
     renderReview();
   },
   'rv-zoom': (el) => {
     const it = R?.items.find((x) => x.id === el.dataset.rid);
+    if (it?.video) return openVideoBox(it.url, it.posterUrl);
     if (it) openLightbox(it.url, { note: 'Hướng xoay ở đây được áp dụng khi lưu ảnh', onClose: (r) => { if (r) rotateItem(it, r); } });
   },
   'rv-rotate': (el) => { const it = R?.items.find((x) => x.id === el.dataset.rid); if (it) rotateItem(it, 90); },
@@ -1959,8 +2089,10 @@ const actions = {
     if (!R) return;
     R.date = $('#rv-date', R.wrap)?.value || R.date;
     const done = (pid) => { if (R) { R.pid = pid; renderReview(); } };
-    if (R.items.length === 1) return scanToPatient(R.items[0].url, done);
-    openScanChooser(R.items, (it) => scanToPatient(it.url, done));
+    const imgs = R.items.filter((it) => !it.video);
+    if (!imgs.length) return toast('Cần ít nhất 1 ảnh giấy tờ để quét');
+    if (imgs.length === 1) return scanToPatient(imgs[0].url, done);
+    openScanChooser(imgs, (it) => scanToPatient(it.url, done));
   },
   'scan-choose': (el) => {
     const w = el.closest('.sheet-wrap');
@@ -2116,8 +2248,8 @@ const actions = {
     const box = $('#ex-actions');
     el.disabled = true;
     try {
-      const file = await buildPptx(p, { summary: $('#ex-sum').checked, anon: $('#ex-anon').checked },
-        (i, n) => { st.textContent = `Đang chèn ảnh ${i}/${n}…`; });
+      const file = await buildPptx(p, { summary: $('#ex-sum').checked, anon: $('#ex-anon').checked, videos: $('#ex-vid')?.checked ?? true },
+        (i, n) => { st.textContent = `Đang chèn ảnh / video ${i}/${n}…`; });
       st.innerHTML = `Đã tạo <b>${esc(file.name)}</b> (${(file.size / 1048576).toFixed(1)} MB).`;
       offerFile(box, file);
     } catch (e) {
@@ -2440,7 +2572,7 @@ document.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0; document.body.classList.remove('dropping');
   const files = imagesFromTransfer(e.dataTransfer);
-  if (files.length) addImages(files); else toast('Chỉ nhận tệp ảnh');
+  if (files.length) addImages(files); else toast('Chỉ nhận tệp ảnh hoặc video');
 });
 
 document.addEventListener('visibilitychange', () => {
