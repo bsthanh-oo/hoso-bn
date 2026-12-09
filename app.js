@@ -17,7 +17,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.10.1';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
@@ -1719,7 +1719,7 @@ function fitBox(w, h, box) {
 function openExport(pid) {
   const p = patientById(pid);
   openSheet('Xuất PowerPoint', `
-    <p class="small" style="margin-bottom:10px">Tạo file .pptx cho <b>${esc(p.full_name)}</b>: slide đầu (tuổi, giới, PID, bệnh sử) → bảng tóm tắt kết luận (nếu có) → mỗi ảnh 1 slide theo thứ tự mục → slide cuối chẩn đoán & hướng điều trị.</p>
+    <p class="small" style="margin-bottom:10px">Tạo file .pptx cho <b>${esc(p.full_name)}</b>: slide đầu (tuổi, giới, PID, bệnh sử) → bảng tóm tắt kết luận (nếu có) → mỗi ảnh/video 1 slide, xếp theo ngày chụp (cũ → mới; cùng ngày thì theo loại; ảnh chưa có ngày để cuối) → slide cuối chẩn đoán & hướng điều trị.</p>
     <label class="check"><input type="checkbox" id="ex-sum" checked> Kèm slide tóm tắt kết luận</label>
     <label class="check"><input type="checkbox" id="ex-anon"> Ẩn họ tên BN (viết tắt) trên slide</label>
     ${docsOf(p.id).some(isVideoDoc) ? `<label class="check"><input type="checkbox" id="ex-vid" checked> Nhúng ${docsOf(p.id).filter(isVideoDoc).length} video vào file
