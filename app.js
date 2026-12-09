@@ -15,7 +15,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
@@ -219,12 +219,186 @@ function closeSheet(wrap) {
 function closeAllSheets() { while ($('#sheets').lastElementChild) closeSheet(); }
 function setSheetTitle(wrap, t) { const h = wrap.querySelector('.sheet-head h3'); if (h) h.textContent = t; }
 
+// ---------- Xem ảnh lớn: vừa màn hình, phóng to / thu nhỏ, cuộn, kéo ----------
+const LB_MODE_KEY = 'hoso-lb-mode';      // chế độ mở ảnh lần sau: 'fit' (toàn ảnh) | 'width' (vừa ngang)
 function openLightbox(src) {
+  const fine = matchMedia('(pointer: fine)').matches;
+  const mod = IS_MAC ? '⌘' : 'Ctrl';
   const el = document.createElement('div');
   el.className = 'lightbox';
-  el.innerHTML = `<img src="${esc(src)}" alt=""><button class="icon-btn" aria-label="Đóng">${I.close}</button>`;
-  el.addEventListener('click', () => el.remove());
+  el.innerHTML = `
+    <div class="lb-top">
+      <span class="lb-hint">${fine
+        ? `Lăn chuột để cuộn · <b>${mod} + lăn chuột</b> để phóng to/thu nhỏ · bấm đúp để phóng to tại chỗ · giữ chuột kéo để di chuyển`
+        : 'Chụm 2 ngón để phóng to · chạm đúp để phóng to tại chỗ · kéo để di chuyển'}</span>
+      <button type="button" class="icon-btn" data-lb="close" aria-label="Đóng" title="Đóng (Esc)">${I.close}</button>
+    </div>
+    <div class="lb-stage" tabindex="-1"><div class="lb-canvas"><img class="lb-img" alt="" draggable="false"></div>
+      <div class="lb-msg">Đang tải ảnh…</div></div>
+    <div class="lb-bar">
+      <button type="button" data-lb="out" aria-label="Thu nhỏ" title="Thu nhỏ (−)">−</button>
+      <button type="button" data-lb="one" class="lb-pct" title="Xem cỡ gốc 100% (1)">100%</button>
+      <button type="button" data-lb="in" aria-label="Phóng to" title="Phóng to (+)">+</button>
+      <span class="lb-sep"></span>
+      <button type="button" data-lb="fit" title="Xem toàn bộ ảnh (0)">Toàn ảnh</button>
+      <button type="button" data-lb="width" title="Vừa chiều ngang (tối đa 125%), lăn chuột xuống để đọc tiếp (W)">Vừa ngang</button>
+    </div>`;
+  const stage = el.querySelector('.lb-stage'), img = el.querySelector('.lb-img');
+  const pct = el.querySelector('.lb-pct'), msg = el.querySelector('.lb-msg');
+  const PAD = 12, MAX = 6;
+  let nw = 0, nh = 0, scale = 1;
+  let mode = LS.get(LB_MODE_KEY, 'fit') === 'width' ? 'width' : 'fit';   // 'fit' | 'width' | 'free'
+
+  const fitScale = () => Math.min((stage.clientWidth - 2 * PAD) / nw, (stage.clientHeight - 2 * PAD) / nh, 2);
+  const widthScale = () => Math.min((stage.clientWidth - 2 * PAD) / nw, 1.25);   // màn hình rộng: không phóng quá 125% cho dễ đọc
+  const baseScale = () => (LS.get(LB_MODE_KEY, 'fit') === 'width' ? widthScale() : fitScale());
+  const minScale = () => Math.min(fitScale(), 1) * 0.5;
+
+  function layout(s) {
+    scale = s;
+    img.style.width = Math.max(1, Math.round(nw * s)) + 'px';
+    img.style.height = Math.max(1, Math.round(nh * s)) + 'px';
+    pct.textContent = Math.round(s * 100) + '%';
+    el.querySelector('[data-lb="fit"]').classList.toggle('on', mode === 'fit');
+    el.querySelector('[data-lb="width"]').classList.toggle('on', mode === 'width');
+  }
+  function applyMode() {
+    if (!nw) return;
+    if (mode === 'width') {
+      layout(widthScale());
+      const s2 = widthScale();                       // thanh cuộn dọc vừa xuất hiện làm hẹp khung → tính lại
+      if (Math.abs(s2 - scale) > 1e-4) layout(s2);
+    } else if (mode === 'fit') layout(fitScale());
+  }
+  function setMode(m) {
+    mode = m; LS.set(LB_MODE_KEY, m);
+    applyMode();
+    stage.scrollTop = 0;
+    stage.scrollLeft = Math.max(0, (stage.scrollWidth - stage.clientWidth) / 2);
+  }
+  /** Đổi tỉ lệ, giữ nguyên điểm ảnh dưới (cx, cy) – mặc định là giữa khung */
+  function zoomAt(s, cx, cy) {
+    if (!nw) return;
+    s = Math.min(MAX, Math.max(minScale(), s));
+    if (Math.abs(s - scale) < 1e-4) return;
+    const sr = stage.getBoundingClientRect();
+    if (cx == null) { cx = sr.left + stage.clientWidth / 2; cy = sr.top + stage.clientHeight / 2; }
+    const r = img.getBoundingClientRect();
+    const fx = Math.min(1, Math.max(0, (cx - r.left) / r.width));
+    const fy = Math.min(1, Math.max(0, (cy - r.top) / r.height));
+    mode = 'free';
+    layout(s);
+    const r2 = img.getBoundingClientRect();
+    stage.scrollLeft += r2.left + fx * r2.width - cx;
+    stage.scrollTop += r2.top + fy * r2.height - cy;
+  }
+  const zoomBy = (k, cx, cy) => zoomAt(scale * k, cx, cy);
+  function toggleZoom(cx, cy) {
+    const b = baseScale();
+    if (mode === 'free' && scale > b * 1.2) setMode(LS.get(LB_MODE_KEY, 'fit') === 'width' ? 'width' : 'fit');
+    else zoomAt(Math.max(1, scale * 2.5), cx, cy);
+  }
+
+  // Nút
+  el.querySelector('[data-lb="close"]').addEventListener('click', () => close());
+  el.querySelector('.lb-bar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lb]');
+    if (!b) return;
+    ({ out: () => zoomBy(1 / 1.25), in: () => zoomBy(1.25), one: () => zoomAt(1),
+       fit: () => setMode('fit'), width: () => setMode('width') })[b.dataset.lb]?.();
+    stage.focus({ preventScroll: true });
+  });
+
+  // Lăn chuột: cuộn như thường; Ctrl/⌘ + lăn (hoặc chụm 2 ngón trên touchpad) = phóng to/thu nhỏ
+  stage.addEventListener('wheel', (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    zoomBy(Math.exp(-Math.max(-300, Math.min(300, dy)) * 0.0022), e.clientX, e.clientY);
+  }, { passive: false });
+
+  // Kéo để di chuyển, chụm 2 ngón để zoom, bấm/chạm đúp để phóng to tại chỗ
+  const ptrs = new Map();
+  let drag = null, pinch = null, moved = 0, downOnImg = false, lastTap = { t: 0, x: 0, y: 0 };
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  stage.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target === stage && (e.offsetX >= stage.clientWidth || e.offsetY >= stage.clientHeight)) return; // bấm vào thanh cuộn
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { stage.setPointerCapture(e.pointerId); } catch { /* bỏ qua */ }
+    if (ptrs.size === 1) {
+      drag = { x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
+      moved = 0; downOnImg = e.target === img;
+    } else if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      pinch = { d: dist(a, b) || 1, s: scale }; drag = null; moved = 99;
+    }
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()];
+      zoomAt(pinch.s * dist(a, b) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+    } else if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      moved = Math.max(moved, Math.hypot(dx, dy));
+      stage.scrollLeft = drag.sl - dx; stage.scrollTop = drag.st - dy;
+      if (moved > 4) stage.classList.add('dragging');
+    }
+  });
+  const onUp = (e) => {
+    if (!ptrs.delete(e.pointerId)) return;
+    if (ptrs.size < 2) pinch = null;
+    if (ptrs.size === 1) {
+      const [a] = [...ptrs.values()];
+      drag = { x: a.x, y: a.y, sl: stage.scrollLeft, st: stage.scrollTop };
+    }
+    if (ptrs.size) return;
+    drag = null; stage.classList.remove('dragging');
+    if (e.type !== 'pointerup' || moved > 6) return;
+    const now = Date.now();
+    if (downOnImg) {
+      if (now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+        lastTap.t = 0; toggleZoom(e.clientX, e.clientY);
+      } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+    } else close();                                   // bấm vào nền tối ngoài ảnh = đóng
+  };
+  stage.addEventListener('pointerup', onUp);
+  stage.addEventListener('pointercancel', onUp);
+
+  // Safari trên Mac: chụm 2 ngón trên touchpad (trên iPhone đã xử lý bằng pointer ở trên)
+  let g0 = 1;
+  el.addEventListener('gesturestart', (e) => { e.preventDefault(); g0 = scale; });
+  el.addEventListener('gesturechange', (e) => { e.preventDefault(); if (!ptrs.size) zoomAt(g0 * e.scale, e.clientX, e.clientY); });
+  el.addEventListener('gestureend', (e) => e.preventDefault());
+
+  // Phím: Esc đóng · + − phóng to/thu nhỏ · 0 toàn ảnh · W vừa ngang · 1 cỡ gốc · mũi tên / PageDown cuộn
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(); }
+    const k = e.key.toLowerCase();
+    const fn = { '+': () => zoomBy(1.25), '=': () => zoomBy(1.25), '-': () => zoomBy(1 / 1.25), '_': () => zoomBy(1 / 1.25),
+      '0': () => setMode('fit'), '1': () => zoomAt(1), 'w': () => setMode('width') }[k];
+    if (fn && !e.altKey) { e.preventDefault(); e.stopPropagation(); fn(); }
+  };
+  const onResize = () => { if (mode !== 'free') applyMode(); };
+  function close() {
+    el.remove();
+    document.removeEventListener('keydown', onKey, true);
+    removeEventListener('resize', onResize);
+  }
+  document.addEventListener('keydown', onKey, true);
+  addEventListener('resize', onResize);
+
+  img.onload = () => {
+    nw = img.naturalWidth; nh = img.naturalHeight;
+    msg.remove(); el.classList.add('ready');
+    setMode(mode);
+  };
+  img.onerror = () => { msg.textContent = 'Không tải được ảnh'; };
   document.body.appendChild(el);
+  stage.focus({ preventScroll: true });
+  img.src = src;
 }
 
 // ---------- Ảnh: URL ký tạm từ kho riêng tư ----------
@@ -1136,7 +1310,7 @@ function openDoc(id) {
   const p = d.patient_id ? patientById(d.patient_id) : null;
   const w = openSheet(typeOf(kindOf(d)).label, `
     <button type="button" class="viewer-btn" data-act="open-full" data-id="${d.id}"><img class="viewer-img" data-path="${esc(d.storage_path)}" alt=""></button>
-    <p class="xs muted" style="margin:6px 2px 12px">Chạm ảnh để xem cỡ gốc · Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}</p>
+    <p class="xs muted" style="margin:6px 2px 12px">Bấm vào ảnh để xem lớn, phóng to và cuộn · Thêm bởi ${esc(who(d.uploaded_by))}, ${esc(fmtTime(d.created_at))}${d.source === 'shortcut' ? ' qua Phím tắt' : ''}</p>
     <div class="field"><span class="lbl">Loại ảnh</span><div id="doc-chips">${typeChips('tick-doc', d.id, kindOf(d))}</div></div>
     <div class="row" style="margin-bottom:12px"><span class="small grow">Hồ sơ: ${p ? `<b>${esc(ptLabel(p))}</b>` : '<i>chưa xếp (Hộp thư)</i>'}</span>
       <button class="btn sm" data-act="assign-one" data-id="${d.id}">${p ? 'Chuyển BN' : 'Xếp vào BN…'}</button></div>
