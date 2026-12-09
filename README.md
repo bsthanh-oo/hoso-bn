@@ -1,4 +1,4 @@
-# Hồ sơ BN – Hội chẩn U xương (bản 2.90)
+# Hồ sơ BN – Hội chẩn U xương (bản 2.10.0)
 
 Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**: không dùng AI, không mất phí theo lượt. Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
