@@ -17,7 +17,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.11.0';
+const APP_VERSION = '2.12.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -151,6 +151,9 @@ const I = {
   word: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 12.5l1.2 5 1.6-4 1.6 4 1.2-5"/></svg>',
   rotl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6"/><path d="M3.5 14a8.5 8.5 0 1 0 2.3-8.4L3 10"/></svg>',
   rotr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20.5 14a8.5 8.5 0 1 1-2.3-8.4L21 10"/></svg>',
+  crop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
   playf: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
   video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>',
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9.5 14.5L12 17l2.5-2.5"/></svg>',
@@ -235,7 +238,12 @@ function setSheetTitle(wrap, t) { const h = wrap.querySelector('.sheet-head h3')
 
 // ---------- Xem ảnh lớn: vừa màn hình, phóng to / thu nhỏ, cuộn, kéo ----------
 const LB_MODE_KEY = 'hoso-lb-mode';      // chế độ mở ảnh lần sau: 'fit' (toàn ảnh) | 'width' (vừa ngang)
-function openLightbox(src, { note = '', onClose } = {}) {
+/**
+ * nav (tuỳ chọn) – xem nhiều ảnh, vuốt trái/phải hoặc phím ←/→ để chuyển ảnh:
+ *   pos(): chữ "3 / 12" · step(dir, rot): sang ảnh kế (dir = ±1), rot = góc đã xoay ở ảnh đang xem;
+ *   trả về { src, note? } hoặc null nếu hết ảnh. onClose(rot) nhận góc xoay của ảnh đang xem lúc đóng.
+ */
+function openLightbox(src, { note = '', onClose, nav = null } = {}) {
   const fine = matchMedia('(pointer: fine)').matches;
   const mod = IS_MAC ? '⌘' : 'Ctrl';
   const el = document.createElement('div');
@@ -244,13 +252,16 @@ function openLightbox(src, { note = '', onClose } = {}) {
     <div class="lb-top">
       <span class="lb-hint">${fine
         ? `Lăn chuột để cuộn · <b>${mod} + lăn chuột</b> để phóng to/thu nhỏ · bấm đúp để phóng to tại chỗ · giữ chuột kéo để di chuyển`
-        : 'Chụm 2 ngón để phóng to · chạm đúp để phóng to tại chỗ · kéo để di chuyển'}${note ? `<br><span class="lb-note">${esc(note)}</span>` : ''}</span>
+        : 'Chụm 2 ngón để phóng to · chạm đúp để phóng to tại chỗ · kéo để di chuyển'}${nav ? (fine ? ' · phím <b>← →</b> để chuyển ảnh' : ' · <b>vuốt ngang</b> để chuyển ảnh') : ''}<span class="lb-note">${esc(note)}</span></span>
+      ${nav ? '<span class="lb-pos"></span>' : ''}
       <button type="button" class="icon-btn" data-lb="rotl" aria-label="Xoay trái" title="Xoay trái 90° (Shift+R)">${I.rotl}</button>
       <button type="button" class="icon-btn" data-lb="rotr" aria-label="Xoay phải" title="Xoay phải 90° (R)">${I.rotr}</button>
       <button type="button" class="icon-btn" data-lb="close" aria-label="Đóng" title="Đóng (Esc)">${I.close}</button>
     </div>
     <div class="lb-stage" tabindex="-1"><div class="lb-canvas"><div class="lb-box"><img class="lb-img" alt="" draggable="false"></div></div>
       <div class="lb-msg">Đang tải ảnh…</div></div>
+    ${nav ? `<button type="button" class="lb-arrow prev" data-lb="prev" aria-label="Ảnh trước" title="Ảnh trước (←)">${I.prev}</button>
+      <button type="button" class="lb-arrow next" data-lb="next" aria-label="Ảnh sau" title="Ảnh sau (→)">${I.next}</button>` : ''}
     <div class="lb-bar">
       <button type="button" data-lb="out" aria-label="Thu nhỏ" title="Thu nhỏ (−)">−</button>
       <button type="button" data-lb="one" class="lb-pct" title="Xem cỡ gốc 100% (1)">100%</button>
@@ -260,7 +271,7 @@ function openLightbox(src, { note = '', onClose } = {}) {
       <button type="button" data-lb="width" title="Vừa chiều ngang (tối đa 125%), lăn chuột xuống để đọc tiếp (W)">Vừa ngang</button>
     </div>`;
   const stage = el.querySelector('.lb-stage'), img = el.querySelector('.lb-img'), box = el.querySelector('.lb-box');
-  const pct = el.querySelector('.lb-pct'), msg = el.querySelector('.lb-msg');
+  const pct = el.querySelector('.lb-pct'), msg = el.querySelector('.lb-msg'), canvas = el.querySelector('.lb-canvas');
   const PAD = 12, MAX = 6;
   let nw = 0, nh = 0, scale = 1, rot = 0;
   const vw = () => (rot % 180 ? nh : nw), vh = () => (rot % 180 ? nw : nh);   // kích thước theo hướng đang xem
@@ -331,6 +342,35 @@ function openLightbox(src, { note = '', onClose } = {}) {
   el.querySelector('[data-lb="close"]').addEventListener('click', () => close());
   el.querySelector('[data-lb="rotl"]').addEventListener('click', () => rotate(-90));
   el.querySelector('[data-lb="rotr"]').addEventListener('click', () => rotate(90));
+  el.querySelector('[data-lb="prev"]')?.addEventListener('click', () => go(-1));
+  el.querySelector('[data-lb="next"]')?.addEventListener('click', () => go(1));
+
+  // Chuyển sang ảnh trước / sau (khi có nav)
+  const noteEl = el.querySelector('.lb-note'), posEl = el.querySelector('.lb-pos');
+  const showPos = () => { if (posEl) posEl.textContent = nav.pos?.() || ''; };
+  const hOverflow = () => stage.scrollWidth > stage.clientWidth + 2;
+  let busy = false;
+  async function go(dir) {
+    if (!nav || busy || closed) return;
+    busy = true;
+    try {
+      const res = await nav.step(dir, rot);
+      if (closed) return;
+      if (!res) return toast(dir > 0 ? 'Đây là ảnh cuối' : 'Đây là ảnh đầu', 1400);
+      rot = 0; nw = 0; nh = 0;
+      mode = LS.get(LB_MODE_KEY, 'fit') === 'width' ? 'width' : 'fit';
+      if (res.note != null) noteEl.textContent = res.note;
+      showPos();
+      el.classList.remove('ready');
+      msg.textContent = 'Đang tải ảnh…'; msg.style.display = '';
+      canvas.style.transform = '';
+      el.dataset.dir = dir > 0 ? 'next' : 'prev';
+      img.src = res.src;
+    } catch (e) {
+      toast('Lỗi chuyển ảnh: ' + (e.message || e));
+    } finally { busy = false; }
+  }
+  if (nav) showPos();
   el.querySelector('.lb-bar').addEventListener('click', (e) => {
     const b = e.target.closest('[data-lb]');
     if (!b) return;
@@ -349,7 +389,7 @@ function openLightbox(src, { note = '', onClose } = {}) {
 
   // Kéo để di chuyển, chụm 2 ngón để zoom, bấm/chạm đúp để phóng to tại chỗ
   const ptrs = new Map();
-  let drag = null, pinch = null, moved = 0, downOnImg = false, lastTap = { t: 0, x: 0, y: 0 };
+  let drag = null, pinch = null, swipe = null, moved = 0, downOnImg = false, lastTap = { t: 0, x: 0, y: 0 };
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   stage.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -358,10 +398,11 @@ function openLightbox(src, { note = '', onClose } = {}) {
     try { stage.setPointerCapture(e.pointerId); } catch { /* bỏ qua */ }
     if (ptrs.size === 1) {
       drag = { x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
+      swipe = { x: e.clientX, y: e.clientY, sl: stage.scrollLeft, max: stage.scrollWidth - stage.clientWidth, free: !hOverflow() };
       moved = 0; downOnImg = e.target === img || e.target === box;
     } else if (ptrs.size === 2) {
       const [a, b] = [...ptrs.values()];
-      pinch = { d: dist(a, b) || 1, s: scale }; drag = null; moved = 99;
+      pinch = { d: dist(a, b) || 1, s: scale }; drag = null; moved = 99; swipe = null; canvas.style.transform = '';
     }
   });
   stage.addEventListener('pointermove', (e) => {
@@ -375,6 +416,7 @@ function openLightbox(src, { note = '', onClose } = {}) {
       moved = Math.max(moved, Math.hypot(dx, dy));
       stage.scrollLeft = drag.sl - dx; stage.scrollTop = drag.st - dy;
       if (moved > 4) stage.classList.add('dragging');
+      if (nav && swipe?.free && Math.abs(dx) > Math.abs(dy)) canvas.style.transform = `translateX(${dx * 0.6}px)`;   // ảnh nhích theo tay khi vuốt
     }
   });
   const onUp = (e) => {
@@ -386,6 +428,17 @@ function openLightbox(src, { note = '', onClose } = {}) {
     }
     if (ptrs.size) return;
     drag = null; stage.classList.remove('dragging');
+    const sw = swipe; swipe = null;
+    if (nav && sw && e.type === 'pointerup') {
+      // Vuốt ngang đủ dài khi ảnh không bị phóng quá khung ngang (hoặc đã kéo tới mép) → chuyển ảnh
+      const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+      const atEdge = sw.free || (dx < 0 ? sw.sl >= sw.max - 2 : sw.sl <= 2);
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4 && atEdge) {
+        go(dx < 0 ? 1 : -1).finally(() => { canvas.style.transform = ''; });
+        return;
+      }
+    }
+    canvas.style.transform = '';
     if (e.type !== 'pointerup' || moved > 6) return;
     const now = Date.now();
     if (downOnImg) {
@@ -406,6 +459,9 @@ function openLightbox(src, { note = '', onClose } = {}) {
   // Phím: Esc đóng · + − phóng to/thu nhỏ · 0 toàn ảnh · W vừa ngang · 1 cỡ gốc · mũi tên / PageDown cuộn
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(); }
+    if (nav && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.metaKey && !e.ctrlKey && !hOverflow()) {
+      e.preventDefault(); e.stopPropagation(); return go(e.key === 'ArrowRight' ? 1 : -1);
+    }
     const k = e.key.toLowerCase();
     const fn = { '+': () => zoomBy(1.25), '=': () => zoomBy(1.25), '-': () => zoomBy(1 / 1.25), '_': () => zoomBy(1 / 1.25),
       '0': () => setMode('fit'), '1': () => zoomAt(1), 'w': () => setMode('width'), 'r': () => rotate(e.shiftKey ? -90 : 90) }[k];
@@ -426,13 +482,135 @@ function openLightbox(src, { note = '', onClose } = {}) {
 
   img.onload = () => {
     nw = img.naturalWidth; nh = img.naturalHeight;
-    msg.remove(); el.classList.add('ready');
+    msg.style.display = 'none'; el.classList.add('ready');
     setMode(mode);
   };
   img.onerror = () => { msg.textContent = 'Không tải được ảnh'; };
   document.body.appendChild(el);
   stage.focus({ preventScroll: true });
   img.src = src;
+}
+
+// ---------- Cắt ảnh (crop) ----------
+/**
+ * Màn cắt ảnh: kéo góc / cạnh khung để chọn vùng giữ lại, kéo trong khung để di chuyển.
+ * src phải là URL cùng nguồn (blob:) để vẽ được ra canvas. Trả về Blob JPEG đã cắt, hoặc null nếu huỷ.
+ */
+function openCropper(src, { max = 2000, q = 0.92 } = {}) {
+  return new Promise((resolve) => {
+    const el = document.createElement('div');
+    el.className = 'lightbox cropper';
+    el.innerHTML = `
+      <div class="lb-top"><span class="lb-hint">Kéo <b>góc</b> hoặc <b>cạnh</b> khung để chọn vùng giữ lại · kéo bên trong khung để di chuyển</span>
+        <button type="button" class="icon-btn" data-cr="cancel" aria-label="Huỷ" title="Huỷ (Esc)">${I.close}</button></div>
+      <div class="cr-stage"><div class="cr-wrap"><img class="cr-img" alt="" draggable="false">
+          <div class="cr-box"><i class="cr-grid"></i>${['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((h) => `<span class="cr-h cr-${h}" data-h="${h}"></span>`).join('')}</div></div>
+        <div class="lb-msg">Đang tải ảnh…</div></div>
+      <div class="lb-bar">
+        <button type="button" data-cr="reset" title="Chọn lại toàn bộ ảnh">Toàn ảnh</button>
+        <span class="cr-size"></span>
+        <button type="button" data-cr="cancel">Huỷ</button>
+        <button type="button" data-cr="ok" class="on" title="Cắt (Enter)">${I.crop} Cắt ảnh</button>
+      </div>`;
+    const stage = el.querySelector('.cr-stage'), wrap = el.querySelector('.cr-wrap'), img = el.querySelector('.cr-img');
+    const boxEl = el.querySelector('.cr-box'), sizeEl = el.querySelector('.cr-size'), msg = el.querySelector('.lb-msg');
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    const MIN = 28;                                   // cạnh khung nhỏ nhất (px trên màn hình)
+    let nw = 0, nh = 0, dw = 0, dh = 0, act = null;
+    let r = { x: 0, y: 0, w: 1, h: 1 };               // vùng cắt theo tỉ lệ 0..1 của ảnh
+    function layout() {
+      if (!nw) return;
+      const PAD = 24;
+      const s = Math.min((stage.clientWidth - 2 * PAD) / nw, (stage.clientHeight - 2 * PAD) / nh, 3);
+      dw = nw * s; dh = nh * s;
+      wrap.style.width = dw + 'px'; wrap.style.height = dh + 'px';
+      draw();
+    }
+    function draw() {
+      Object.assign(boxEl.style, { left: r.x * dw + 'px', top: r.y * dh + 'px', width: r.w * dw + 'px', height: r.h * dh + 'px' });
+      sizeEl.textContent = `${Math.round(r.w * nw)} × ${Math.round(r.h * nh)}`;
+    }
+    wrap.addEventListener('pointerdown', (e) => {
+      if (!nw || act || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const h = e.target.closest('[data-h]')?.dataset.h || (e.target.closest('.cr-box') ? 'move' : null);
+      if (!h) return;
+      e.preventDefault();
+      act = { h, id: e.pointerId, x: e.clientX, y: e.clientY, o: { ...r } };
+      try { wrap.setPointerCapture(e.pointerId); } catch { /* bỏ qua */ }
+    });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!act || e.pointerId !== act.id) return;
+      const dx = (e.clientX - act.x) / dw, dy = (e.clientY - act.y) / dh, o = act.o;
+      if (act.h === 'move') {
+        r = { ...o, x: clamp(o.x + dx, 0, 1 - o.w), y: clamp(o.y + dy, 0, 1 - o.h) };
+      } else {
+        const mw = Math.min(1, MIN / dw), mh = Math.min(1, MIN / dh);
+        let x1 = o.x, y1 = o.y, x2 = o.x + o.w, y2 = o.y + o.h;
+        if (act.h.includes('w')) x1 = clamp(x1 + dx, 0, x2 - mw);
+        if (act.h.includes('e')) x2 = clamp(x2 + dx, x1 + mw, 1);
+        if (act.h.includes('n')) y1 = clamp(y1 + dy, 0, y2 - mh);
+        if (act.h.includes('s')) y2 = clamp(y2 + dy, y1 + mh, 1);
+        r = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      }
+      draw();
+    });
+    const end = (e) => { if (act && e.pointerId === act.id) act = null; };
+    wrap.addEventListener('pointerup', end);
+    wrap.addEventListener('pointercancel', end);
+    // chặn chụm / cuộn trang phía sau trên Safari
+    el.addEventListener('gesturestart', (e) => e.preventDefault());
+    el.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+    function done(ok) {
+      el.remove();
+      document.removeEventListener('keydown', onKey, true);
+      removeEventListener('resize', layout);
+      if (!ok || !nw) return resolve(null);
+      const sx = Math.round(r.x * nw), sy = Math.round(r.y * nh);
+      const sw = Math.max(1, Math.min(nw - sx, Math.round(r.w * nw))), sh = Math.max(1, Math.min(nh - sy, Math.round(r.h * nh)));
+      if (sw >= nw - 2 && sh >= nh - 2) { toast('Chưa chọn vùng cắt – ảnh giữ nguyên'); return resolve(null); }
+      const k = Math.min(1, max / Math.max(sw, sh));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      c.toBlob((b) => { if (!b) toast('Không cắt được ảnh'); resolve(b || null); }, 'image/jpeg', q);
+    }
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cr]');
+      if (!b) return;
+      if (b.dataset.cr === 'reset') { r = { x: 0, y: 0, w: 1, h: 1 }; draw(); } else done(b.dataset.cr === 'ok');
+    });
+    const onKey = (e) => {
+      if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(e.key === 'Enter'); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    addEventListener('resize', layout);
+    img.onload = () => {
+      nw = img.naturalWidth; nh = img.naturalHeight;
+      msg.style.display = 'none'; el.classList.add('ready');
+      layout();
+    };
+    img.onerror = () => { msg.textContent = 'Không tải được ảnh'; };
+    document.body.appendChild(el);
+    img.src = src;
+  });
+}
+
+/** Vuốt ngang trên 1 phần tử (vẫn cuộn dọc được) → cb(+1 = ảnh sau, -1 = ảnh trước). Chặn cú bấm ngay sau khi vuốt */
+function onSwipe(target, cb) {
+  let s = null, last = 0;
+  target.addEventListener('pointerdown', (e) => { s = e.isPrimary ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null; });
+  target.addEventListener('pointerup', (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y;
+    s = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) { last = Date.now(); cb(dx < 0 ? 1 : -1); }
+  });
+  target.addEventListener('pointercancel', () => { s = null; });
+  target.addEventListener('click', (e) => { if (Date.now() - last < 500) { e.preventDefault(); e.stopPropagation(); } }, true);
 }
 
 // ---------- Ảnh: URL ký tạm từ kho riêng tư ----------
@@ -1106,7 +1284,8 @@ function renderReview() {
             ${it.video ? `<img src="${it.posterUrl || ''}" alt=""><span class="vbadge">${I.playf}</span>` : `<img src="${it.url}" alt="">`}</button>
           <span class="rv-no">${i + 1}</span>
           ${it.video ? `<span class="rv-vmeta">${esc([fmtDur(it.dur), fmtMB(it.f.size)].filter(Boolean).join(' · '))}</span>`
-            : `<button type="button" class="rv-rot" data-act="rv-rotate" data-rid="${it.id}" aria-label="Xoay ảnh 90°" title="Xoay phải 90°">${I.rotr}</button>`}
+            : `<button type="button" class="rv-rot" data-act="rv-rotate" data-rid="${it.id}" aria-label="Xoay ảnh 90°" title="Xoay phải 90°">${I.rotr}</button>
+              <button type="button" class="rv-rot rv-crop" data-act="rv-crop" data-rid="${it.id}" aria-label="Cắt ảnh" title="Cắt ảnh">${I.crop}</button>`}
           <button type="button" class="rv-x" data-act="rv-remove" data-rid="${it.id}" aria-label="Bỏ ảnh này">${I.close}</button></div>
         <div class="grow">${typeChips('tick', it.id, it.type)}</div>
       </div>`).join('')}</div>
@@ -1114,6 +1293,7 @@ function renderReview() {
       <span class="small">Tự đọc <b>“Kết luận”</b> và <b>ngày chụp / KQ</b> trên ảnh để điền sẵn <span class="muted">(chỉ nhận ngày từ ${MIN_EXAM_YEAR}, bỏ qua ngày sinh; đọc trên máy, miễn phí)</span></span></label>
     <label class="field" style="margin-top:6px"><span>Ngày chụp / kết quả <span class="muted">(tuỳ chọn, áp cho tất cả)</span></span>
       ${dateFieldHtml({ id: 'rv-date', value: R.date || '' })}</label>
+    ${R.items.some((it) => it.type === 'lam_sang') ? `<p class="xs muted" style="margin:-4px 2px 10px">Ảnh / video <b>Lâm sàng</b>: để trống ngày thì tự lấy ngày hôm nay (${esc(fmtDMY(todayISO()))}).</p>` : ''}
     ${unmarked ? `<p class="small" style="color:var(--warn);margin-bottom:10px">${unmarked} ảnh chưa tích loại – sẽ nằm ở mục “Chưa phân loại”.</p>` : ''}
     <button class="btn primary block" data-act="review-save" ${R.items.length ? '' : 'disabled'}>Lưu ${countLabel(R.items.map((it) => it.video))}${p ? ' vào ' + esc(p.full_name) : ' vào Hộp thư'}</button>`;
 }
@@ -1177,11 +1357,15 @@ function rotateItem(it, delta) {
   }).catch((e) => toast('Lỗi xoay ảnh: ' + (e.message || e)));
   return it.job;
 }
-/** Ảnh đã lưu: xoay rồi lưu thành file mới (ảnh lớn + ảnh thu nhỏ), cập nhật hồ sơ, xoá file cũ */
+/** Ảnh đã lưu: xoay rồi lưu thành file mới, cập nhật hồ sơ, xoá file cũ */
 async function saveDocRotation(id, src, deg) {
+  if (!docById(id)) throw new Error('Ảnh không còn trong hồ sơ');
+  return saveDocImage(id, await rotateBlob(src, deg, 2000, 0.9));
+}
+/** Thay ảnh của 1 hồ sơ ảnh bằng ảnh mới (đã xoay / đã cắt): lưu file mới (ảnh lớn + ảnh thu nhỏ), cập nhật, xoá file cũ */
+async function saveDocImage(id, full) {
   const d = docById(id);
   if (!d) throw new Error('Ảnh không còn trong hồ sơ');
-  const full = await rotateBlob(src, deg, 2000, 0.9);
   const thumb = await drawScaled(await loadImage(full), 480, 0.72);
   const base = `${d.team_id || S.team.id}/${uid()}`;
   const u1 = await sb.storage.from('docs').upload(base + '.jpg', full, { contentType: 'image/jpeg' });
@@ -1313,7 +1497,8 @@ async function saveReview() {
       const ins = await sb.from('documents').insert({
         id: it.id, team_id: S.team.id, storage_path: path, thumb_path: thumbOk ? base + '_t.jpg' : null,
         batch_id: batch, source: 'app', uploaded_by: S.user.id,
-        patient_id: rv.pid || null, doc_type: it.type || 'chua_ro', exam_date: rv.date || null,
+        patient_id: rv.pid || null, doc_type: it.type || 'chua_ro',
+        exam_date: rv.date || (it.type === 'lam_sang' ? todayISO() : null),   // ảnh lâm sàng chưa có ngày → hôm nay
       }).select().single();
       if (ins.error) throw ins.error;
       replaceDoc(ins.data);
@@ -1488,7 +1673,27 @@ function openScanChooser(items, onPick) {
 // =====================================================================
 //  XEM / SỬA 1 ẢNH
 // =====================================================================
-function openDoc(id) {
+/** Thứ tự ảnh/video đang hiện trên màn hình (trang BN theo mục, hoặc Hộp thư) – để chuyển ảnh trước/sau */
+function viewDocIds() {
+  return [...new Set($$('#view [data-act="view-doc"]').map((b) => b.dataset.id))].filter((x) => docById(x));
+}
+/** Ảnh kế bên ảnh id (dir = ±1) theo thứ tự trên màn hình; imagesOnly = bỏ qua video */
+function docNeighbor(id, dir, { imagesOnly = false } = {}) {
+  const ids = viewDocIds().filter((x) => x === id || !imagesOnly || !isVideoDoc(docById(x)));
+  const i = ids.indexOf(id);
+  return i < 0 ? null : ids[i + dir] || null;
+}
+function docPos(id, { imagesOnly = false } = {}) {
+  const ids = viewDocIds().filter((x) => x === id || !imagesOnly || !isVideoDoc(docById(x)));
+  const i = ids.indexOf(id);
+  return i < 0 || ids.length < 2 ? '' : `${i + 1} / ${ids.length}`;
+}
+/** Thay bảng chi tiết đang mở bằng bảng của ảnh khác (khi vuốt / bấm ‹ ›) */
+function swapDoc(w, id, dir) {
+  closeSheet(w);                                     // còn lượt xoay chưa lưu thì tự lưu khi đóng
+  return openDoc(id, { swap: dir });
+}
+function openDoc(id, { swap = 0 } = {}) {
   const d = docById(id);
   if (!d) return;
   const p = d.patient_id ? patientById(d.patient_id) : null;
@@ -1500,10 +1705,11 @@ function openDoc(id) {
       <p class="xs muted" style="margin:6px 2px 12px">Video · ${by}</p>`
     : `<button type="button" class="viewer-btn" data-act="open-full" data-id="${d.id}"><img class="viewer-img" data-path="${esc(d.storage_path)}" alt=""></button>
     <div class="rot-row">
-      <p class="xs muted grow">Bấm vào ảnh để xem lớn, phóng to và cuộn · ${by}
+      <p class="xs muted grow">Bấm vào ảnh để xem lớn, phóng to và cuộn · vuốt ngang để sang ảnh khác · ${by}
         <span id="rot-st" class="rot-st"></span></p>
       <button type="button" class="btn sm" data-act="doc-rot" data-d="-90" title="Xoay trái 90°" aria-label="Xoay trái 90°">${I.rotl}</button>
       <button type="button" class="btn sm" data-act="doc-rot" data-d="90" title="Xoay phải 90°" aria-label="Xoay phải 90°">${I.rotr}</button>
+      <button type="button" class="btn sm" data-act="doc-crop" title="Cắt ảnh" aria-label="Cắt ảnh">${I.crop}</button>
     </div>`}
     <div class="field"><span class="lbl">Loại ${vid ? 'video' : 'ảnh'}</span><div id="doc-chips">${typeChips('tick-doc', d.id, kindOf(d))}</div></div>
     <div class="row" style="margin-bottom:12px"><span class="small grow">Hồ sơ: ${p ? `<b>${esc(ptLabel(p))}</b>` : '<i>chưa xếp (Hộp thư)</i>'}</span>
@@ -1527,6 +1733,24 @@ function openDoc(id) {
     </div>`, { onClose: () => w._rot?.flush() });
   w._docId = d.id;
   if (vid) loadDocVideo(d, w); else w._rot = docRotator(d.id, w);
+  // Chuyển ảnh trước / sau: nút ‹ › trên đầu bảng, hoặc vuốt ngang trên ảnh
+  const ids = viewDocIds(), i = ids.indexOf(d.id);
+  if (ids.length > 1 && i >= 0) {
+    w.querySelector('.sheet-head [data-act="close-sheet"]').insertAdjacentHTML('beforebegin', `<div class="doc-nav">
+      <button type="button" class="icon-btn" data-act="doc-nav" data-d="-1" aria-label="Ảnh trước" title="Ảnh trước" ${i ? '' : 'disabled'}>${I.prev}</button>
+      <span class="xs muted">${i + 1}/${ids.length}</span>
+      <button type="button" class="icon-btn" data-act="doc-nav" data-d="1" aria-label="Ảnh sau" title="Ảnh sau" ${i < ids.length - 1 ? '' : 'disabled'}>${I.next}</button></div>`);
+  }
+  const vb = w.querySelector('.viewer-btn');
+  if (vb) {
+    vb.querySelector('img').draggable = false;
+    onSwipe(vb, (dir) => {
+      const n = docNeighbor(d.id, dir);
+      if (n) swapDoc(w, n, dir); else toast(dir > 0 ? 'Đây là ảnh cuối' : 'Đây là ảnh đầu', 1400);
+    });
+  }
+  if (swap) w.classList.add('swap', swap > 0 ? 'swap-next' : 'swap-prev');
+  return w;
 }
 /** Gắn video (link ký tạm 1 giờ) + ảnh bìa vào bảng chi tiết; báo rõ nếu trình duyệt không phát được */
 async function loadDocVideo(d, w) {
@@ -1872,11 +2096,19 @@ async function setDocType(id, type) {
   const d = docById(id);
   if (!d) return;
   const next = kindOf(d) === type ? 'chua_ro' : type;   // bấm lại nút đang chọn = bỏ tích
-  if (!(await updateDocs([id], { doc_type: next }))) return;
+  const w = $('#sheets').lastElementChild;
+  const form = w && w._docId === id ? w.querySelector('form[data-form="doc"]') : null;
+  // Tích "Lâm sàng" cho ảnh/video chưa có ngày → tự đặt ngày chụp là hôm nay (không ghi đè ngày đã có)
+  const patch = { doc_type: next };
+  if (next === 'lam_sang' && !d.exam_date && !form?.exam_date.value) patch.exam_date = todayISO();
+  if (!(await updateDocs([id], patch))) return;
   // cập nhật các hàng nút đang hiển thị cho ảnh này
   $$(`[data-act="tick-doc"][data-target="${CSS.escape(id)}"]`).forEach((b) => b.classList.toggle('on', b.dataset.type === next));
-  const w = $('#sheets').lastElementChild;
-  if (w && w._docId === id) setSheetTitle(w, typeOf(next).label);
+  if (w && w._docId === id) setSheetTitle(w, typeOf(next).label + (isVideoDoc(d) ? ' · video' : ''));
+  if (patch.exam_date) {
+    if (form?.isConnected && !form.exam_date.value) { form.exam_date.value = patch.exam_date; refreshDateTexts(form); }
+    toast(`Đã đặt ngày chụp: hôm nay ${fmtDMY(patch.exam_date)}`);
+  }
   scheduleRefresh();
 }
 function assignPicker(ids, current = '') {
@@ -2174,12 +2406,64 @@ const actions = {
   'open-upload': (el) => openUpload(el.dataset.pid || (parseRoute().name === 'p' ? parseRoute().id : '')),
   'view-doc': (el) => openDoc(el.dataset.id),
   'open-full': async (el) => {
+    let w = el.closest('.sheet-wrap');
     const d = docById(el.dataset.id);
-    const rot = el.closest('.sheet-wrap')?._rot;
-    const u = rot?.previewUrl || (await ensureUrls([d.storage_path]))[0];
-    if (u) openLightbox(u, { note: rot ? 'Ảnh xoay ở đây được lưu luôn vào hồ sơ' : '', onClose: (r) => { if (r && rot) rot.turn(r); } });
+    const u = w?._rot?.previewUrl || (await ensureUrls([d.storage_path]))[0];
+    if (!u) return;
+    const hasNav = !!(w && docPos(d.id, { imagesOnly: true }));
+    openLightbox(u, {
+      note: w?._rot ? 'Ảnh xoay ở đây được lưu luôn vào hồ sơ' : '',
+      onClose: (r) => { if (r && w?._rot && w.isConnected) w._rot.turn(r); },
+      // vuốt sang ảnh khác: bảng chi tiết phía sau cũng đổi theo, đóng ảnh lớn là về đúng ảnh đang xem
+      nav: hasNav ? {
+        pos: () => docPos(w._docId, { imagesOnly: true }),
+        async step(dir, r) {
+          const n = docNeighbor(w._docId, dir, { imagesOnly: true });
+          if (!n) return null;
+          if (r && w._rot) await w._rot.turn(r);
+          w = swapDoc(w, n, 0);
+          const [src] = await ensureUrls([docById(n).storage_path]);
+          return src ? { src } : null;
+        },
+      } : null,
+    });
   },
   'doc-rot': (el) => el.closest('.sheet-wrap')?._rot?.turn(+el.dataset.d),
+  'doc-nav': (el) => {
+    const w = el.closest('.sheet-wrap'), dir = +el.dataset.d;
+    const n = w && docNeighbor(w._docId, dir);
+    if (n) swapDoc(w, n, dir);
+  },
+  'doc-crop': async (el) => {
+    const w = el.closest('.sheet-wrap');
+    const id = w?._docId;
+    if (!id) return;
+    const st = (t) => { const e = w.querySelector('#rot-st'); if (e) e.textContent = t; };
+    el.disabled = true;
+    let src;
+    try {
+      await w._rot?.flush();                          // lưu lượt xoay đang chờ trước
+      st('Đang tải ảnh gốc…');
+      src = await blobUrlFromPath(docById(id).storage_path);
+      st('');
+      const blob = await openCropper(src);
+      if (!blob) return;
+      st('Đang lưu ảnh đã cắt…');
+      await saveDocImage(id, blob);
+      if (w.isConnected) {
+        w._rot = docRotator(id, w);                   // xoay tiếp sẽ dựa trên ảnh đã cắt
+        const img = w.querySelector('.viewer-img');
+        if (img) { img.removeAttribute('data-path'); img.src = URL.createObjectURL(blob); }
+        st('✓ Đã lưu ảnh đã cắt');
+      } else toast('Đã lưu ảnh đã cắt');
+    } catch (e) {
+      st('');
+      toast('Lỗi cắt ảnh: ' + (e.message || e), 4000);
+    } finally {
+      el.disabled = false;
+      if (src) setTimeout(() => URL.revokeObjectURL(src), 3000);
+    }
+  },
 
   // --- màn đánh dấu ---
   'tick': (el) => {
@@ -2210,9 +2494,39 @@ const actions = {
   'rv-zoom': (el) => {
     const it = R?.items.find((x) => x.id === el.dataset.rid);
     if (it?.video) return openVideoBox(it.url, it.posterUrl);
-    if (it) openLightbox(it.url, { note: 'Hướng xoay ở đây được áp dụng khi lưu ảnh', onClose: (r) => { if (r) rotateItem(it, r); } });
+    if (!it) return;
+    let cur = it;
+    const imgs = () => (R?.items || []).filter((x) => !x.video);
+    openLightbox(it.url, {
+      note: 'Hướng xoay ở đây được áp dụng khi lưu ảnh',
+      onClose: (r) => { if (r && R?.items.includes(cur)) rotateItem(cur, r); },
+      nav: imgs().length > 1 ? {
+        pos: () => { const l = imgs(), i = l.indexOf(cur); return i < 0 ? '' : `${i + 1} / ${l.length}`; },
+        async step(dir, r) {
+          const l = imgs(), n = l[l.indexOf(cur) + dir];
+          if (!n) return null;
+          if (r) rotateItem(cur, r);
+          cur = n;
+          return { src: n.url };
+        },
+      } : null,
+    });
   },
   'rv-rotate': (el) => { const it = R?.items.find((x) => x.id === el.dataset.rid); if (it) rotateItem(it, 90); },
+  'rv-crop': async (el) => {
+    const it = R?.items.find((x) => x.id === el.dataset.rid);
+    if (!it || it.video) return;
+    await it.job?.catch(() => {});                    // chờ lượt xoay đang làm dở
+    const blob = await openCropper(it.url, { q: 0.95 });
+    if (!blob || !R?.items.includes(it)) return;
+    const f = new File([blob], (it.f.name || 'anh').replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+    const old = it.url;
+    it.f = f; it.orig = f; it.rot = 0;                 // xoay sau đó tính từ ảnh đã cắt
+    it.url = URL.createObjectURL(f);
+    setTimeout(() => URL.revokeObjectURL(old), 3000);
+    R.date = $('#rv-date', R.wrap)?.value || R.date;
+    renderReview();
+  },
   'review-pick': () => {
     if (!R) return;
     R.date = $('#rv-date', R.wrap)?.value || R.date;

@@ -1,4 +1,4 @@
-# Hồ sơ BN – Hội chẩn U xương (bản 2.11.0)
+# Hồ sơ BN – Hội chẩn U xương (bản 2.12.0)
 
 Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**: không dùng AI, không mất phí theo lượt. Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
@@ -23,6 +23,14 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
 7. Hồ sơ BN gồm: họ tên, ngày sinh / năm sinh (app tự tính tuổi), giới, PID, chẩn đoán, **bệnh sử**, **hướng điều trị**, ghi chú.
 
 Đang ở trang 1 BN mà bấm **+**: app chọn sẵn BN đó (bấm × cạnh tên để bỏ chọn).
+
+### Cắt ảnh, vuốt chuyển ảnh, ngày ảnh lâm sàng (bản 2.12)
+- **Cắt ảnh:** nút ✂ (biểu tượng khung cắt) cạnh nút xoay, ở màn đánh dấu (trước khi lưu) và trong bảng chi tiết ảnh đã lưu.
+  Kéo góc / cạnh khung để chọn vùng giữ lại, kéo bên trong khung để di chuyển → **Cắt ảnh**. Ảnh đã lưu: ảnh cắt **thay** ảnh cũ trong hồ sơ (giống khi xoay).
+- **Vuốt trái / phải** để sang ảnh sau / trước: trên ảnh ở bảng chi tiết, và khi xem ảnh lớn (máy tính: phím ← →, hoặc nút ‹ › ). Thứ tự theo đúng thứ tự đang hiện trên màn hình (trang BN hoặc Hộp thư).
+  Khi đang phóng to, kéo tới mép ảnh rồi vuốt tiếp mới chuyển ảnh.
+- **Ảnh / video “Lâm sàng” tự có ngày hôm nay:** khi tích Lâm sàng cho ảnh / video chưa có ngày chụp thì app điền ngày hôm nay (ảnh đã có ngày thì giữ nguyên).
+  Ở màn đánh dấu: ảnh / video Lâm sàng mà để trống ô ngày thì lưu với ngày hôm nay. Nhờ vậy ảnh lâm sàng không còn bị dồn xuống cuối PowerPoint.
 
 ### Gửi hồ sơ dạng PDF cho người nhà / bác sĩ ngoài nhóm (bản 2.11)
 - Trong hồ sơ BN bấm **Gửi PDF** → (tuỳ chọn) **Ẩn họ tên (viết tắt), PID và ngày sinh**, bỏ **Kèm ảnh** nếu chỉ cần phần chữ → **Tạo file PDF**
