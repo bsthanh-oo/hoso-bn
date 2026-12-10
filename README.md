@@ -1,4 +1,4 @@
-# Hồ sơ BN – Hội chẩn U xương (bản 2.10.0)
+# Hồ sơ BN – Hội chẩn U xương (bản 2.11.0)
 
 Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**: không dùng AI, không mất phí theo lượt. Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
@@ -23,6 +23,14 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
 7. Hồ sơ BN gồm: họ tên, ngày sinh / năm sinh (app tự tính tuổi), giới, PID, chẩn đoán, **bệnh sử**, **hướng điều trị**, ghi chú.
 
 Đang ở trang 1 BN mà bấm **+**: app chọn sẵn BN đó (bấm × cạnh tên để bỏ chọn).
+
+### Gửi hồ sơ dạng PDF cho người nhà / bác sĩ ngoài nhóm (bản 2.11)
+- Trong hồ sơ BN bấm **Gửi PDF** → (tuỳ chọn) **Ẩn họ tên (viết tắt), PID và ngày sinh**, bỏ **Kèm ảnh** nếu chỉ cần phần chữ → **Tạo file PDF**
+  → **Lưu / Gửi file…** → chọn Zalo (máy tính: **Tải xuống** rồi gửi file).
+- File A4 gồm: họ tên, tuổi, giới, ngày sinh, PID, chẩn đoán, bệnh sử, hướng điều trị; sau đó từng ảnh theo ngày chụp (cũ → mới) kèm loại, ngày, vị trí và kết luận.
+  Video chỉ chèn ảnh bìa. **Ghi chú** của hồ sơ và của từng ảnh **không** đưa vào file. Mỗi trang có dòng nhắc bảo mật và số trang.
+- Ảnh giữ nguyên độ nét như trong app (phóng to trên điện thoại được). File tên dạng `HoSo_NGUYEN_VAN_A_2026-12-10.pdf`.
+- Tạo file ngay trên máy, không cần cài thêm gì trên Supabase. File đã gửi thì không thu hồi được, nên chỉ gửi đúng người; ảnh phim / phiếu KQ có thể vẫn in tên BN.
 
 ### Video bệnh nhân (bản 2.9)
 - **Thêm video:** nút **Thêm ảnh / video** → *Chọn ảnh / video từ thư viện* hoặc *Quay video bệnh nhân*; trên máy tính có thể kéo – thả file video vào app.
@@ -173,7 +181,7 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 ### Bước 4 – Đưa app lên mạng (GitHub Pages)
 1. GitHub → tạo repo mới, vd **`hoso-bn`** (Public cũng được: code không chứa bí mật, dữ liệu được bảo vệ bằng phân quyền trong database).
 2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
-   **Cập nhật từ bản 2.9 lên 2.10:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
+   **Cập nhật từ bản 2.9 lên 2.10 / 2.11:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
    (Đang ở bản cũ hơn 2.9: tải thêm `bbhc.js`, `video.js`, `styles.css`.)
    (Nếu đang ở bản cũ hơn 2.5: tải thêm `ocr.js`.)
    Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`.
@@ -209,4 +217,4 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 | Lưu hồ sơ báo “CHƯA lưu được ngày sinh / bệnh sử / hướng điều trị” | Chạy `supabase/4_SQL…` và `supabase/5_SQL…` trong SQL Editor |
 | “permission denied for table …” | Chạy file `supabase/3_SQL_cap_quyen_chay_them.txt` trong SQL Editor (hoặc chạy lại toàn bộ file 1_SQL mới), rồi tải lại app |
 
-Phiên bản 2.10.0 · database: bản vá bảo mật 6 (12/2026)
+Phiên bản 2.11.0 · database: bản vá bảo mật 6 (12/2026)
