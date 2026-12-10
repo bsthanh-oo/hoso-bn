@@ -17,8 +17,9 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.10.1';
+const APP_VERSION = '2.11.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
+const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
 // ---------- Loại ảnh (thứ tự = thứ tự mục trong hồ sơ & slide) ----------
@@ -152,6 +153,7 @@ const I = {
   rotr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20.5 14a8.5 8.5 0 1 1-2.3-8.4L21 10"/></svg>',
   playf: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
   video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5l6-3.5v10l-6-3.5z"/></svg>',
+  pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9.5 14.5L12 17l2.5-2.5"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 };
 
@@ -838,6 +840,7 @@ function renderPatient(id) {
       <button class="btn" data-act="slideshow" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.play} Trình chiếu</button>
       <button class="btn primary" data-act="export" data-id="${p.id}" ${canShow ? '' : 'disabled'}>${I.ppt} PowerPoint</button>
       <button class="btn" data-act="bbhc" data-id="${p.id}">${I.word} Biên bản HC</button>
+      <button class="btn" data-act="pdf" data-id="${p.id}">${I.pdf} Gửi PDF</button>
     </div>
   </div>`;
   const pend = docs.filter(needsAutoRead);
@@ -2001,6 +2004,167 @@ function openBbhc(pid) {
   refreshBbhcStatus();
 }
 
+// =====================================================================
+//  XUẤT PDF ĐỂ GỬI NGƯỜI NHÀ / BÁC SĨ NGOÀI NHÓM (bản 2.11)
+//  Chữ vẽ bằng font của máy lên trang A4 (giữ đủ dấu tiếng Việt), ảnh chèn nguyên độ nét.
+//  Không gửi ghi chú nội bộ (ghi chú hồ sơ, ghi chú từng ảnh).
+// =====================================================================
+function openPdf(pid) {
+  const p = patientById(pid);
+  const docs = docsOf(p.id);
+  const nVid = docs.filter(isVideoDoc).length;
+  openSheet('Gửi hồ sơ dạng PDF', `
+    <p class="small" style="margin-bottom:10px;line-height:1.5">Tạo file PDF hồ sơ <b>${esc(p.full_name)}</b> để gửi qua Zalo cho người nhà hoặc bác sĩ ngoài nhóm:
+      thông tin BN, chẩn đoán, bệnh sử, hướng điều trị${docs.length ? `, rồi ${docs.length} ảnh kèm loại, ngày và kết luận (theo ngày chụp, cũ → mới)` : ''}.
+      <b>Ghi chú nội bộ không đưa vào file.</b></p>
+    <label class="check"><input type="checkbox" id="pdf-anon"> Ẩn họ tên (viết tắt), PID và ngày sinh</label>
+    ${docs.length ? `<label class="check"><input type="checkbox" id="pdf-media" checked> Kèm ảnh${nVid ? ` <span class="muted">(${nVid} video chỉ chèn ảnh bìa)</span>` : ''}</label>` : ''}
+    <p class="xs muted" style="margin:4px 0 12px">Lưu ý: file đã gửi đi thì không thu hồi được; ảnh phim / phiếu kết quả có thể vẫn in tên BN.</p>
+    <div id="ex-status" class="small muted"></div>
+    <div class="btn-row" id="ex-actions" style="margin-top:12px"><button class="btn primary" data-act="do-pdf" data-id="${p.id}">${I.pdf} Tạo file PDF</button></div>`);
+}
+
+/** Tách chữ thành các dòng vừa chiều rộng maxW (theo font đang đặt của ctx) */
+function wrapLines(ctx, text, maxW) {
+  const out = [];
+  for (const para of String(text).replace(/\r/g, '').split('\n')) {
+    let cur = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const t = cur ? cur + ' ' + word : word;
+      if (ctx.measureText(t).width <= maxW) { cur = t; continue; }
+      if (cur) out.push(cur);
+      cur = word;
+      while (ctx.measureText(cur).width > maxW) {        // từ quá dài: cắt theo ký tự
+        let i = cur.length - 1;
+        while (i > 1 && ctx.measureText(cur.slice(0, i)).width > maxW) i--;
+        out.push(cur.slice(0, i)); cur = cur.slice(i);
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+async function pdfImage(path) {
+  const [u] = await ensureUrls([path]);
+  if (!u) throw new Error('Không lấy được ảnh');
+  const blob = await (await fetch(u)).blob();
+  const img = await loadImage(blob);
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (/jpe?g/i.test(blob.type) || /\.jpe?g$/i.test(path)) {
+    const data = new Uint8Array(await blob.arrayBuffer());
+    return { data, fmt: 'JPEG', w, h };
+  }
+  const jpg = await drawScaled(img, 2000, 0.9);
+  return { data: new Uint8Array(await jpg.arrayBuffer()), fmt: 'JPEG', w, h };
+}
+async function buildPdf(p, { anon = false, media = true } = {}, onProgress = () => {}) {
+  await loadScript(JSPDF_CDN);
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  const W = 1240, H = 1754, M = 100, CW = W - 2 * M, TOP = 120, BOTTOM = H - 110, MM = 210 / W;
+  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+  const C = { ink: '#14232B', ink2: '#4A5A63', ink3: '#7D8B93', line: '#E1E7EA', pri: '#13707F' };
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d');
+  x.textBaseline = 'top';
+  const name = anon ? initials(p.full_name) : p.full_name;
+  let pages = 0, y = TOP, pending = [];
+
+  const startPage = () => {
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+    x.font = `500 19px ${FONT}`; x.fillStyle = C.ink3;
+    if (pages) x.fillText(`Hồ sơ ${name}`, M, 52);
+    x.fillText('Thông tin y tế bảo mật của bệnh nhân – vui lòng không chuyển tiếp.', M, H - 70);
+    y = pages ? TOP : 90;
+    pending = [];
+  };
+  const flush = () => {
+    if (pages) pdf.addPage();
+    pdf.addImage(cv.toDataURL('image/jpeg', 0.88), 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+    for (const im of pending) pdf.addImage(im.data, im.fmt, im.x * MM, im.y * MM, im.w * MM, im.h * MM, undefined, 'FAST');
+    pages++;
+  };
+  const newPage = () => { flush(); startPage(); };
+  const write = (text, { size = 26, weight = 400, color = C.ink, lh = 1.45, after = 10, indent = 0 } = {}) => {
+    if (!text) return;
+    x.font = `${weight} ${size}px ${FONT}`; x.fillStyle = color;
+    for (const ln of wrapLines(x, text, CW - indent)) {
+      if (y + size * lh > BOTTOM) { newPage(); x.font = `${weight} ${size}px ${FONT}`; x.fillStyle = color; }
+      x.fillText(ln, M + indent, y);
+      y += size * lh;
+    }
+    y += after;
+  };
+  const heading = (t) => {
+    if (y + 34 + 3 * 26 * 1.45 > BOTTOM) newPage();
+    y += 14;
+    x.fillStyle = C.line; x.fillRect(M, y, CW, 2); y += 18;
+    write(t.toUpperCase(), { size: 22, weight: 700, color: C.pri, after: 6 });
+  };
+
+  startPage();
+  // --- Trang đầu: thông tin bệnh nhân ---
+  write('HỒ SƠ BỆNH ÁN', { size: 22, weight: 700, color: C.pri, after: 4 });
+  write(name, { size: 48, weight: 700, lh: 1.25, after: 8 });
+  const age = ageText(p);
+  write([age, p.gender, !anon && birthText(p) && (p.birth_date ? 'Ngày sinh ' : 'Năm sinh ') + birthText(p),
+    !anon && p.patient_code && 'PID ' + p.patient_code].filter(Boolean).join('  ·  '), { size: 27, color: C.ink2, after: 6 });
+  write(`Xuất ngày ${fmtDate(todayISO())}${S.profile ? ' · ' + who(S.user.id) : ''}`, { size: 20, color: C.ink3, after: 6 });
+  if (p.diagnosis) { heading('Chẩn đoán'); write(p.diagnosis, { weight: 600 }); }
+  if (p.history) { heading('Bệnh sử'); write(p.history); }
+  if (p.treatment_plan) { heading('Hướng điều trị'); write(p.treatment_plan); }
+
+  // --- Ảnh: theo ngày chụp như trình chiếu / PowerPoint ---
+  const docs = media ? sortForSlides(docsOf(p.id)) : [];
+  if (docs.length) {
+    if (BOTTOM - y < (BOTTOM - TOP) * 0.45) newPage();     // không để tiêu đề mục ảnh nằm trơ cuối trang
+    heading(`Hình ảnh và kết quả (${docs.length})`);
+  }
+  let i = 0;
+  for (const d of docs) {
+    onProgress(++i, docs.length);
+    const t = typeOf(kindOf(d));
+    const cap = [t.label + (isVideoDoc(d) ? ' (video – xem trong app)' : ''), fmtDate(d.exam_date), d.body_part].filter(Boolean).join('  ·  ');
+    const path = isVideoDoc(d) ? d.thumb_path : d.storage_path;
+    let im = null;
+    if (path) { try { im = await pdfImage(path); } catch (e) { console.warn(e); } }
+    // Chiều cao ảnh: vừa khổ, tối đa ~58% trang; nếu không đủ chỗ còn lại thì sang trang mới
+    const fit = (maxH) => { const s = Math.min(CW / im.w, maxH / im.h); return { w: im.w * s, h: im.h * s }; };
+    const capH = 26 * 1.45 + 12;
+    const maxH = (BOTTOM - TOP) * 0.58;
+    x.font = `400 25px ${FONT}`;
+    const sumH = d.summary ? Math.min(6, wrapLines(x, 'Kết luận: ' + d.summary, CW).length) * 25 * 1.45 + 8 : 0;
+    if (im) {
+      let sz = fit(maxH);
+      const room = BOTTOM - y - capH - sumH - 20;
+      if (sz.h > room) {
+        if (room >= 380 && room >= sz.h * 0.6) sz = fit(room);   // thu nhỏ một chút để vừa trang hiện tại
+        else newPage();
+      }
+    } else if (y + capH + 60 > BOTTOM) newPage();
+    x.fillStyle = t.c; x.fillRect(M, y + 4, 8, 28);
+    write(cap, { size: 25, weight: 700, color: C.ink, indent: 20, after: 8 });
+    if (im) {
+      const sz = fit(Math.max(200, Math.min(maxH, BOTTOM - y - sumH - 20)));
+      const ix = M + (CW - sz.w) / 2;
+      x.strokeStyle = C.line; x.lineWidth = 2; x.strokeRect(ix - 1, y - 1, sz.w + 2, sz.h + 2);
+      pending.push({ data: im.data, fmt: im.fmt, x: ix, y, w: sz.w, h: sz.h });
+      y += sz.h + 16;
+    } else if (path) write('(Không tải được ảnh)', { size: 22, color: C.ink3 });
+    if (d.summary) write('Kết luận: ' + d.summary, { size: 25, after: 8 });
+    y += 26;
+  }
+  flush();
+  // Số trang (chữ số, dùng font sẵn của PDF)
+  for (let n = 1; n <= pages; n++) {
+    pdf.setPage(n); pdf.setFontSize(9); pdf.setTextColor(125, 139, 147);
+    pdf.text(`${n} / ${pages}`, 210 - M * MM, 297 - 70 * MM + 3, { align: 'right' });
+  }
+  pdf.setProperties({ title: `Hồ sơ ${name}` });
+  const safe = norm(name).replace(/\s+/g, '_') || 'BN';
+  return new File([pdf.output('blob')], `HoSo_${safe}_${todayISO()}.pdf`, { type: 'application/pdf' });
+}
+
 const actions = {
   'reload': () => location.reload(),
   'go': (el) => { if (el.dataset.close) closeAllSheets(); location.hash = el.dataset.href; },
@@ -2228,6 +2392,24 @@ const actions = {
     }
   },
   'bbhc': (el) => openBbhc(el.dataset.id),
+  'pdf': (el) => openPdf(el.dataset.id),
+  'do-pdf': async (el) => {
+    const p = patientById(el.dataset.id);
+    const st = $('#ex-status');
+    const box = $('#ex-actions');
+    el.disabled = true;
+    st.textContent = 'Đang tạo file…';
+    try {
+      const file = await buildPdf(p, { anon: $('#pdf-anon').checked, media: $('#pdf-media')?.checked ?? true },
+        (i, n) => { st.textContent = `Đang chèn ảnh ${i}/${n}…`; });
+      st.innerHTML = `Đã tạo <b>${esc(file.name)}</b> (${(file.size / 1048576).toFixed(1)} MB). Bấm <b>Lưu / Gửi file…</b> rồi chọn Zalo.`;
+      offerFile(box, file);
+    } catch (e) {
+      console.error(e);
+      st.textContent = 'Lỗi: ' + (e.message || e);
+      el.disabled = false;
+    }
+  },
   'do-bbhc': async (el) => {
     const p = patientById(el.dataset.id);
     const st = $('#ex-status');
