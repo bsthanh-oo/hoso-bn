@@ -1,0 +1,5 @@
+-- Bản 2.13 – thêm Ngày, giờ phẫu thuật cho hồ sơ bệnh nhân (dùng cho mục Lịch mổ)
+-- Chạy trong Supabase > SQL Editor > Create a new snippet > dán > Run. Chạy lại cũng không sao.
+alter table public.patients add column if not exists surgery_date date;
+alter table public.patients add column if not exists surgery_time time;
+create index if not exists patients_surgery_idx on public.patients (team_id, surgery_date) where surgery_date is not null;

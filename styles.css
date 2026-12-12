@@ -70,7 +70,7 @@ main.view {
   backdrop-filter: saturate(180%) blur(14px);
   -webkit-backdrop-filter: saturate(180%) blur(14px);
   border-top: 1px solid var(--line);
-  display: grid; grid-template-columns: repeat(4, 1fr); align-items: center;
+  display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
 }
 .tabbar a {
   text-decoration: none; color: var(--ink-3);
@@ -608,3 +608,11 @@ body.dropping::after {
 .cr-size { font-size: 12.5px; color: rgba(255, 255, 255, .7); padding: 0 6px; font-variant-numeric: tabular-nums; }
 .cropper .lb-bar button[data-cr="ok"] { display: inline-flex; align-items: center; gap: 6px; }
 .cropper .lb-bar button svg { width: 17px; height: 17px; }
+
+/* Lịch mổ (2.13) */
+.sx-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; text-decoration: none; color: inherit; }
+.sx-row + .sx-row { border-top: 1px solid var(--line); }
+.sx-row > svg { flex: none; align-self: center; color: var(--ink-3); }
+.sx-time { flex: none; min-width: 58px; padding: 6px 8px; border-radius: 10px; background: var(--primary); color: #fff; font-weight: 700; font-size: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+.sx-line { font-size: 14px; color: var(--ink-2, #444); margin-top: 3px; white-space: pre-line; overflow-wrap: anywhere; }
+.sx-line b { font-weight: 600; color: var(--ink); }

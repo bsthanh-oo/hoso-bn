@@ -61,6 +61,8 @@ create table if not exists public.patients (
 alter table public.patients add column if not exists birth_date date;
 alter table public.patients add column if not exists history text;
 alter table public.patients add column if not exists treatment_plan text;
+alter table public.patients add column if not exists surgery_date date;   -- ngày phẫu thuật (bản 2.13)
+alter table public.patients add column if not exists surgery_time time;   -- giờ phẫu thuật (bản 2.13)
 
 create table if not exists public.documents (
   id            uuid primary key default gen_random_uuid(),
