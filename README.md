@@ -1,4 +1,4 @@
-# Hồ sơ BN – Hội chẩn U xương (bản 2.12.0)
+# Hồ sơ BN – Hội chẩn U xương (bản 2.13.0)
 
 Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**: không dùng AI, không mất phí theo lượt. Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
@@ -23,6 +23,12 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
 7. Hồ sơ BN gồm: họ tên, ngày sinh / năm sinh (app tự tính tuổi), giới, PID, chẩn đoán, **bệnh sử**, **hướng điều trị**, ghi chú.
 
 Đang ở trang 1 BN mà bấm **+**: app chọn sẵn BN đó (bấm × cạnh tên để bỏ chọn).
+
+### Lịch mổ (bản 2.13)
+- Hồ sơ bệnh nhân có thêm ô **Ngày phẫu thuật** và **Giờ phẫu thuật** (bấm **Sửa** trên hồ sơ để điền; giờ có thể để trống).
+- Thanh dưới cùng có mục **Lịch mổ**: liệt kê các ca có ngày mổ **từ hôm nay trở đi**, ca gần nhất lên trên, chia theo ngày (Hôm nay, Ngày mai, …). Mỗi ca hiện giờ mổ, họ tên, chẩn đoán, hướng điều trị; chạm vào để mở hồ sơ. Số trên biểu tượng = số ca mổ hôm nay.
+- Ca đã qua ngày mổ tự rời khỏi danh sách (dữ liệu vẫn giữ trong hồ sơ). Muốn bỏ lịch: xoá ô ngày phẫu thuật.
+- Database cũ: chạy `supabase/7_SQL_them_ngay_gio_phau_thuat.txt` một lần.
 
 ### Cắt ảnh, vuốt chuyển ảnh, ngày ảnh lâm sàng (bản 2.12)
 - **Cắt ảnh:** nút ✂ (biểu tượng khung cắt) cạnh nút xoay, ở màn đánh dấu (trước khi lưu) và trong bảng chi tiết ảnh đã lưu.
@@ -192,7 +198,7 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
    **Cập nhật từ bản 2.9 lên 2.10 / 2.11:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
    (Đang ở bản cũ hơn 2.9: tải thêm `bbhc.js`, `video.js`, `styles.css`.)
    (Nếu đang ở bản cũ hơn 2.5: tải thêm `ocr.js`.)
-   Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`.
+   Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`, `supabase/7_SQL_them_ngay_gio_phau_thuat.txt`.
    Nếu chưa chạy, app vẫn lưu được hồ sơ nhưng báo trường nào chưa lưu.
    **Bản vá bảo mật (12/2026):** database tạo từ bản 2.5 trở về trước chạy thêm `supabase/6_SQL_va_loi_bao_mat.txt` (file `1_SQL` mới đã gồm sẵn phần này).
 3. Repo → **Settings → Pages** → *Deploy from a branch* → `main` / `(root)` → Save. Sau 1–2 phút có địa chỉ `https://<tên-github>.github.io/hoso-bn/`.

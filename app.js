@@ -17,7 +17,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.12.0';
+const APP_VERSION = '2.13.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -145,6 +145,7 @@ const I = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   ppt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8M8 13V9h2.5a1.5 1.5 0 0 1 0 3H8"/></svg>',
+  scalpel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M12 12.5v5M9.5 15h5"/></svg>',
   cal: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>',
   paste: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/><path d="M9 11h6M9 15h4"/></svg>',
@@ -915,10 +916,13 @@ function route() {
 function renderTabbar() {
   const r = parseRoute().name;
   const n = inboxDocs().length;
+  const today = todayISO();
+  const ns = S.patients.filter((p) => p.surgery_date === today).length; // số ca mổ hôm nay
   $('#tabbar').innerHTML = `
     <a href="#/patients" class="${r === 'patients' || r === 'p' ? 'active' : ''}">${I.users}<span>Bệnh nhân</span></a>
-    <a href="#/inbox" class="${r === 'inbox' ? 'active' : ''}">${I.inbox}<span>Hộp thư</span>${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</a>
+    <a href="#/surgery" class="${r === 'surgery' ? 'active' : ''}">${I.scalpel}<span>Lịch mổ</span>${ns ? `<span class="badge">${ns > 99 ? '99+' : ns}</span>` : ''}</a>
     <a href="javascript:void 0" data-act="open-upload" aria-label="Thêm ảnh"><span class="add-btn">${I.plus}</span></a>
+    <a href="#/inbox" class="${r === 'inbox' ? 'active' : ''}">${I.inbox}<span>Hộp thư</span>${n ? `<span class="badge">${n > 99 ? '99+' : n}</span>` : ''}</a>
     <a href="#/settings" class="${r === 'settings' ? 'active' : ''}">${I.gear}<span>Cài đặt</span></a>`;
 }
 function setTop(title, sub = '', back = '') {
@@ -935,6 +939,7 @@ function renderView() {
   if (name === 'inbox') renderInbox();
   else if (name === 'p') renderPatient(id);
   else if (name === 'settings') renderSettings();
+  else if (name === 'surgery') renderSurgery();
   else renderPatients();
   if (keep) {
     const el = document.getElementById(keep.id);
@@ -1004,7 +1009,7 @@ function renderPatient(id) {
   const canShow = docs.length || p.history || p.diagnosis || p.treatment_plan;
   const age = ageText(p);
   const kv = [[p.birth_date ? 'Ngày sinh' : 'Năm sinh', birthText(p) && (birthText(p) + (age ? ` (${age})` : ''))], ['Giới', p.gender],
-    ['Mã BN / PID', p.patient_code], ['Chẩn đoán', p.diagnosis], ['Ghi chú', p.notes]].filter(([, v]) => v);
+    ['Mã BN / PID', p.patient_code], ['Chẩn đoán', p.diagnosis], ['Ngày giờ PT', surgeryText(p)], ['Ghi chú', p.notes]].filter(([, v]) => v);
   let html = `<div class="card pt-head">
     <div class="row"><div class="avatar">${esc(avatarText(p.full_name))}</div>
       <div class="grow"><h2>${esc(p.full_name)}</h2>
@@ -1035,6 +1040,60 @@ function renderPatient(id) {
           <span class="cap">${esc([fmtDate(d.exam_date), d.body_part].filter(Boolean).join(' · ') || fmtDate(d.created_at))}</span>
         </button>`).join('')}</div>`;
   }
+  $('#view').innerHTML = html;
+}
+
+// =====================================================================
+//  LỊCH MỔ – các ca có ngày phẫu thuật từ hôm nay trở đi
+// =====================================================================
+const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
+function surgeryText(p) {
+  if (!p.surgery_date) return '';
+  return [hhmm(p.surgery_time), fmtDate(p.surgery_date)].filter(Boolean).join(' · ');
+}
+/** Ca mổ từ hôm nay trở đi, gần nhất lên trước (cùng ngày: theo giờ, chưa có giờ xếp cuối ngày) */
+function upcomingSurgeries() {
+  const today = todayISO();
+  return S.patients.filter((p) => p.surgery_date && p.surgery_date >= today)
+    .sort((a, b) => a.surgery_date.localeCompare(b.surgery_date)
+      || (hhmm(a.surgery_time) || '99').localeCompare(hhmm(b.surgery_time) || '99')
+      || a.full_name.localeCompare(b.full_name, 'vi'));
+}
+const WEEKDAYS = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
+function dayLabel(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((dt - t) / 86400000);
+  const rel = diff === 0 ? 'Hôm nay' : diff === 1 ? 'Ngày mai' : '';
+  return [rel, WEEKDAYS[dt.getDay()], fmtDate(iso)].filter(Boolean).join(' · ');
+}
+function renderSurgery() {
+  const list = upcomingSurgeries();
+  setTop('Lịch mổ', `${list.length} ca sắp mổ · ${S.team.name}`);
+  if (!list.length) {
+    $('#view').innerHTML = `<div class="empty">${I.scalpel}<h3>Chưa có ca nào sắp mổ</h3>
+      <p>Mở hồ sơ bệnh nhân → <b>Sửa</b> → điền <b>Ngày / Giờ phẫu thuật</b>.</p></div>`;
+    return;
+  }
+  let html = '';
+  let day = '';
+  for (const p of list) {
+    if (p.surgery_date !== day) {
+      if (day) html += '</div>';
+      day = p.surgery_date;
+      const n = list.filter((x) => x.surgery_date === day).length;
+      html += `<div class="sec-head"><h3 class="grow">${esc(dayLabel(day))}</h3><span class="count">${n} ca</span></div><div class="card">`;
+    }
+    html += `<a class="sx-row" href="#/p/${p.id}">
+      <div class="sx-time">${esc(hhmm(p.surgery_time) || '--:--')}</div>
+      <div class="grow" style="min-width:0">
+        <div class="pt-name">${esc(p.full_name)}${birthText(p) ? ` <span class="muted small">· ${esc(birthText(p))}</span>` : ''}</div>
+        <div class="sx-line"><b>Chẩn đoán:</b> ${p.diagnosis ? esc(p.diagnosis) : '<span class="muted">chưa có</span>'}</div>
+        <div class="sx-line"><b>Hướng điều trị:</b> ${p.treatment_plan ? esc(p.treatment_plan) : '<span class="muted">chưa có</span>'}</div>
+      </div>${I.chev}</a>`;
+  }
+  html += '</div>';
   $('#view').innerHTML = html;
 }
 
@@ -1598,6 +1657,10 @@ function openPatientForm(p = null, { onCreated, prefillName = '', prefill = null
         <label class="field"><span>Mã BN / PID</span><input class="input" name="patient_code" value="${esc(v.patient_code || '')}"></label>
       </div>
       <label class="field"><span>Chẩn đoán</span><input class="input" name="diagnosis" value="${esc(v.diagnosis || '')}"></label>
+      <div class="grid2">
+        <label class="field"><span>Ngày phẫu thuật</span>${dateFieldHtml({ name: 'surgery_date', value: v.surgery_date || '' })}</label>
+        <label class="field"><span>Giờ phẫu thuật</span><input type="time" class="input" name="surgery_time" value="${esc((v.surgery_time || '').slice(0, 5))}"></label>
+      </div>
       <label class="field"><span>Bệnh sử <span class="muted">(hiện ở slide đầu)</span></span><textarea class="input" name="history" style="min-height:130px">${esc(v.history || '')}</textarea></label>
       <label class="field"><span>Hướng điều trị <span class="muted">(hiện ở slide cuối)</span></span><textarea class="input" name="treatment_plan" style="min-height:96px">${esc(v.treatment_plan || '')}</textarea></label>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="notes" style="min-height:60px">${esc(v.notes || '')}</textarea></label>
@@ -2872,11 +2935,14 @@ const forms = {
       treatment_plan: f.treatment_plan.value.trim() || null,
       notes: f.notes.value.trim() || null,
     };
+    const sd = f.surgery_date?.value || '';
+    const st = sd ? (f.surgery_time?.value || '') : '';
+    if (sd || f.dataset.id) { row.surgery_date = sd || null; row.surgery_time = st || null; }
     if (bd || f.dataset.id) row.birth_date = bd || null;
     const wrap = f.closest('.sheet-wrap');
     // Nếu database chưa có cột ngày sinh (chưa chạy SQL bổ sung) → lưu không kèm ngày sinh
     // Database cũ chưa có cột mới → lưu phần còn lại và báo cần chạy SQL bổ sung
-    const OPTIONAL = { birth_date: 'ngày sinh', history: 'bệnh sử', treatment_plan: 'hướng điều trị' };
+    const OPTIONAL = { birth_date: 'ngày sinh', history: 'bệnh sử', treatment_plan: 'hướng điều trị', surgery_date: 'ngày phẫu thuật', surgery_time: 'giờ phẫu thuật' };
     let noDob = '';
     const save = async (q) => {
       const data = { ...row };
