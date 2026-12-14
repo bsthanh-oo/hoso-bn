@@ -7,6 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG as RAW_CONFIG } from './config.js';
 import { scanImage, MIN_EXAM_YEAR } from './ocr.js';
+import { readWithGemini, getGeminiKey, setGeminiKey, aiConsented, setAiConsent } from './ai.js';
 import { fillDocx, scanDocx, flatten, FIELDS as BB_FIELDS, DOCX_MIME } from './bbhc.js';
 import { isVideoFile, isVideoPath, prepareVideo, probeVideo, fmtMB, fmtDur, videoExt, videoMime } from './video.js';
 
@@ -17,7 +18,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.13.0';
+const APP_VERSION = '2.14.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -1189,6 +1190,25 @@ function renderSettings() {
       </details>
     </div>
 
+    <div class="section-title">Đọc kết luận bằng AI (Gemini)</div>
+    <div class="card pad stack">
+      <p class="small" style="line-height:1.55">Nút <b>✨ AI</b> trong từng ảnh dùng AI Gemini của Google đọc <b>“Kết luận”</b> và ngày chụp/KQ – chính xác hơn nhiều so với
+        nút <b>Đọc từ ảnh</b> (đọc trên máy), nhất là ảnh chụp nghiêng, mờ. Chỉ chạy khi anh/chị bấm, mỗi lần 1 ảnh.</p>
+      <p class="small" style="line-height:1.55;color:var(--warn)">Ảnh (có thể có tên, mã BN) sẽ <b>gửi lên Google</b>. Với khoá miễn phí, Google có thể lưu và cho người xem nội dung để cải thiện AI.
+        Ảnh nào không muốn gửi thì dùng <b>Đọc từ ảnh</b>.</p>
+      ${getGeminiKey() ? `<div class="row"><span class="small grow">Đã có khoá trên máy này: <code>${esc(getGeminiKey().slice(0, 6))}…${esc(getGeminiKey().slice(-4))}</code></span>
+          <button class="btn sm danger" data-act="gemini-clear">Xoá khoá</button></div>`
+        : `<form data-form="gemini-key" class="row"><input class="input grow" name="key" placeholder="Dán khoá Gemini (AIza…)" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn sm">Lưu</button></form>`}
+      <details class="howto"><summary>Cách lấy khoá miễn phí (2 phút)</summary>
+        <ol class="small" style="line-height:1.6;padding-left:20px;margin:6px 0">
+          <li>Mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, đăng nhập Gmail.</li>
+          <li>Bấm <b>Create API key</b> (không cần thẻ thanh toán), sao chép khoá.</li>
+          <li>Dán vào ô trên rồi bấm <b>Lưu</b>. Khoá chỉ lưu trên máy này; mỗi máy/điện thoại dán 1 lần.</li>
+        </ol>
+        <p class="xs muted" style="line-height:1.5">Không bật thanh toán (billing) cho khoá này thì không bao giờ mất tiền; hết lượt miễn phí trong ngày app sẽ báo, dùng tiếp vào hôm sau.</p>
+      </details>
+    </div>
+
     <div class="section-title">Nhóm khác</div>
     <div class="card pad stack">
       ${S.teams.length > 1 ? `<label class="field"><span>Chuyển nhóm</span><select class="input" data-change="switch-team">
@@ -1783,7 +1803,8 @@ function openDoc(id, { swap = 0 } = {}) {
         <label class="field"><span>Vị trí</span><input class="input" name="body_part" value="${esc(d.body_part || '')}" placeholder="VD: Đùi trái"></label>
       </div>
       <div class="field"><div class="row" style="margin-bottom:5px"><span class="lbl grow" style="margin:0">${vid ? 'Mô tả / kết luận' : 'Kết luận'} <span class="muted">(hiện trên slide)</span></span>
-        ${vid ? '' : `<button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh">${I.scan} Đọc từ ảnh</button>`}</div>
+        ${vid ? '' : `<button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh (trên máy)">${I.scan} Đọc từ ảnh</button>
+          <button type="button" class="btn sm" data-act="doc-read-ai" data-id="${d.id}" title="Đọc bằng AI Gemini (gửi ảnh lên Google)" style="margin-left:6px">✨ AI</button>`}</div>
         <textarea class="input" name="summary" style="min-height:96px">${esc(d.summary || '')}</textarea>
         <div id="concl-st" class="small muted" style="margin-top:4px"></div></div>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="note" style="min-height:60px">${esc(d.note || '')}</textarea></label>
@@ -2643,38 +2664,9 @@ const actions = {
     });
   },
   'zoom-src': (el) => openLightbox(el.dataset.src),
-  'doc-read-concl': async (el) => {
-    await el.closest('.sheet-wrap')?._rot?.flush();
-    const d = docById(el.dataset.id);
-    const form = el.closest('.sheet-wrap').querySelector('form[data-form="doc"]');
-    const st = form.querySelector('#concl-st');
-    el.disabled = true;
-    let src;
-    try {
-      src = await blobUrlFromPath(d.storage_path);
-      const { conclusion, examDate, text } = await scanImage(src, (pct, msg) => { st.textContent = msg; });
-      markTried(d.id);
-      const done = [];
-      if (examDate && form.exam_date.value !== examDate &&
-          (!form.exam_date.value || confirm(`Đổi ngày chụp/KQ thành ${fmtDMY(examDate)} (đọc từ ảnh)?`))) {
-        form.exam_date.value = examDate; refreshDateTexts(form); done.push(`ngày ${fmtDMY(examDate)}`);
-      }
-      if (conclusion && form.summary.value.trim() !== conclusion &&
-          (!form.summary.value.trim() || confirm('Thay kết luận đang có bằng đoạn vừa đọc được?'))) {
-        form.summary.value = conclusion; done.push('kết luận');
-      }
-      if (!conclusion && !examDate) {
-        st.innerHTML = `Không tìm thấy “Kết luận” hay ngày chụp (từ ${MIN_EXAM_YEAR}) trên ảnh.${text.trim() ? `<details><summary>Chữ đọc được</summary><pre class="ocr-pre">${esc(text.trim())}</pre></details>` : ''}`;
-        return;
-      }
-      st.innerHTML = done.length ? `<span style="color:var(--ok)">Đã điền ${esc(done.join(' và '))} từ ảnh – kiểm tra lại rồi bấm <b>Lưu</b>.</span>` : 'Thông tin trên ảnh giống thông tin đang có.';
-    } catch (e) {
-      st.textContent = 'Lỗi đọc chữ: ' + (e.message || e);
-    } finally {
-      el.disabled = false;
-      if (src) URL.revokeObjectURL(src);
-    }
-  },
+  'doc-read-concl': (el) => readConclInto(el, 'ocr'),
+  'doc-read-ai': (el) => readConclInto(el, 'ai'),
+  'gemini-clear': () => { setGeminiKey(''); setAiConsent(false); renderSettings(); toast('Đã xoá khoá Gemini trên máy này'); },
   'read-concl-all': async (el) => {
     const list = docsOf(el.dataset.id).filter(needsAutoRead);
     const banner = el.closest('#concl-banner');
@@ -2854,7 +2846,62 @@ const actions = {
   },
 };
 
+/** Đọc kết luận + ngày chụp cho ảnh đang mở, điền vào form (chưa lưu). via: 'ocr' (trên máy) | 'ai' (Gemini) */
+async function readConclInto(el, via) {
+  const wrap = el.closest('.sheet-wrap');
+  const form = wrap.querySelector('form[data-form="doc"]');
+  const st = form.querySelector('#concl-st');
+  if (via === 'ai') {
+    if (!getGeminiKey()) {
+      st.innerHTML = 'Chưa có khoá Gemini. Vào <a href="javascript:void 0" data-act="go" data-close="1" data-href="#/settings">Cài đặt → Đọc kết luận bằng AI</a> để thêm khoá miễn phí.';
+      return;
+    }
+    if (!aiConsented()) {
+      if (!confirm('Ảnh này (có thể có tên, mã BN) sẽ được gửi lên Google Gemini để đọc.\nGói miễn phí: Google có thể lưu và cho người xem nội dung để cải thiện AI.\n\nTiếp tục? (chỉ hỏi 1 lần trên máy này)')) return;
+      setAiConsent(true);
+    }
+  }
+  await wrap?._rot?.flush();
+  const d = docById(el.dataset.id);
+  el.disabled = true;
+  let src;
+  try {
+    src = await blobUrlFromPath(d.storage_path);
+    let r;
+    if (via === 'ai') { st.textContent = 'AI Gemini đang đọc ảnh…'; r = await readWithGemini(src, MIN_EXAM_YEAR); }
+    else r = await scanImage(src, (pct, msg) => { st.textContent = msg; });
+    const { conclusion, examDate, text } = r;
+    markTried(d.id);
+    const done = [];
+    if (examDate && form.exam_date.value !== examDate &&
+        (!form.exam_date.value || confirm(`Đổi ngày chụp/KQ thành ${fmtDMY(examDate)} (đọc từ ảnh)?`))) {
+      form.exam_date.value = examDate; refreshDateTexts(form); done.push(`ngày ${fmtDMY(examDate)}`);
+    }
+    if (conclusion && form.summary.value.trim() !== conclusion &&
+        (!form.summary.value.trim() || confirm('Thay kết luận đang có bằng đoạn vừa đọc được?'))) {
+      form.summary.value = conclusion; done.push('kết luận');
+    }
+    if (!conclusion && !examDate) {
+      st.innerHTML = `Không tìm thấy “Kết luận” hay ngày chụp (từ ${MIN_EXAM_YEAR}) trên ảnh.${via === 'ocr' ? ' Thử nút <b>✨ AI</b>.' : ''}${via === 'ocr' && text.trim() ? `<details><summary>Chữ đọc được</summary><pre class="ocr-pre">${esc(text.trim())}</pre></details>` : ''}`;
+      return;
+    }
+    const who = via === 'ai' ? ' (AI Gemini)' : '';
+    st.innerHTML = done.length ? `<span style="color:var(--ok)">Đã điền ${esc(done.join(' và '))}${who} – kiểm tra lại rồi bấm <b>Lưu</b>.</span>`
+      : 'Thông tin trên ảnh giống thông tin đang có.';
+  } catch (e) {
+    st.textContent = (via === 'ai' ? '' : 'Lỗi đọc chữ: ') + (e.message || e);
+  } finally {
+    el.disabled = false;
+    if (src) URL.revokeObjectURL(src);
+  }
+}
+
 const forms = {
+  'gemini-key'(f) {
+    const k = f.key.value.trim();
+    if (!/^[\w-]{20,}$/.test(k)) { toast('Khoá không hợp lệ – dán đúng khoá bắt đầu bằng “AIza…”'); return; }
+    setGeminiKey(k); renderSettings(); toast('Đã lưu khoá Gemini trên máy này');
+  },
   async login(f) {
     const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
     if (error) authError(viErr(error.message));
