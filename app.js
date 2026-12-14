@@ -18,7 +18,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.14.0';
+const APP_VERSION = '2.14.1';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -1198,7 +1198,7 @@ function renderSettings() {
         Ảnh nào không muốn gửi thì dùng <b>Đọc từ ảnh</b>.</p>
       ${getGeminiKey() ? `<div class="row"><span class="small grow">Đã có khoá trên máy này: <code>${esc(getGeminiKey().slice(0, 6))}…${esc(getGeminiKey().slice(-4))}</code></span>
           <button class="btn sm danger" data-act="gemini-clear">Xoá khoá</button></div>`
-        : `<form data-form="gemini-key" class="row"><input class="input grow" name="key" placeholder="Dán khoá Gemini (AIza…)" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn sm">Lưu</button></form>`}
+        : `<form data-form="gemini-key" class="row"><input class="input grow" name="key" placeholder="Dán khoá Gemini API" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn sm">Lưu</button></form>`}
       <details class="howto"><summary>Cách lấy khoá miễn phí (2 phút)</summary>
         <ol class="small" style="line-height:1.6;padding-left:20px;margin:6px 0">
           <li>Mở <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, đăng nhập Gmail.</li>
@@ -2898,8 +2898,9 @@ async function readConclInto(el, via) {
 
 const forms = {
   'gemini-key'(f) {
-    const k = f.key.value.trim();
-    if (!/^[\w-]{20,}$/.test(k)) { toast('Khoá không hợp lệ – dán đúng khoá bắt đầu bằng “AIza…”'); return; }
+    // Google có nhiều dạng khoá (AIza…, AQ.…) → chỉ bỏ khoảng trắng / dấu ngoặc dán thừa, không bắt định dạng
+    const k = f.key.value.replace(/\s+/g, '').replace(/^["'“”‘’`]+|["'“”‘’`]+$/g, '');
+    if (k.length < 10) { toast('Khoá quá ngắn – kiểm tra lại đã sao chép đủ khoá chưa'); return; }
     setGeminiKey(k); renderSettings(); toast('Đã lưu khoá Gemini trên máy này');
   },
   async login(f) {
