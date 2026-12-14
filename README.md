@@ -1,6 +1,6 @@
 # Hồ sơ BN – Hội chẩn U xương (bản 2.13.0)
 
-Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**: không dùng AI, không mất phí theo lượt. Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
+Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**; AI chỉ dùng khi bấm nút ✨ AI (tuỳ chọn, khoá Gemini miễn phí). Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
 ## Cách dùng hằng ngày
 
@@ -94,6 +94,15 @@ Bấm vào ảnh (trong hồ sơ, Hộp thư hoặc màn đánh dấu) để m�
 - iPhone: **chụm 2 ngón** để phóng to, **chạm đúp** để phóng to tại chỗ, kéo 1 ngón để di chuyển.
 - Đóng: nút **×**, phím **Esc**, hoặc bấm vào nền tối ngoài ảnh.
 
+### Đọc kết luận bằng AI Gemini + đọc trên máy chính xác hơn (bản 2.14)
+- **Đọc từ ảnh** (trên máy, miễn phí, ảnh không rời máy) giờ tự chỉnh ảnh hơi nghiêng, tăng tương phản, và **phóng to riêng vùng “Kết luận” để đọc lại** → ít sai chữ hơn với chữ nhỏ.
+- Nút mới **✨ AI** cạnh **Đọc từ ảnh**: dùng **AI Gemini** của Google đọc kết luận + ngày chụp/KQ, chính xác hơn nhiều với ảnh chụp nghiêng, mờ, nhiều cột.
+  - Cần **khoá Gemini miễn phí**: Cài đặt → *Đọc kết luận bằng AI* → làm theo hướng dẫn (aistudio.google.com/apikey → *Create API key* → dán vào app). Khoá chỉ lưu trên từng máy, không lên máy chủ, không nằm trong mã nguồn.
+  - Chỉ chạy khi bấm, mỗi lần 1 ảnh. Lần đầu app hỏi xác nhận.
+  - ⚠️ Ảnh (có thể có tên, mã BN) được **gửi lên Google**; với khoá miễn phí Google có thể lưu và cho người xem nội dung để cải thiện AI. Ảnh nhạy cảm → dùng **Đọc từ ảnh**.
+  - Không bật thanh toán cho khoá thì không mất tiền; hết lượt miễn phí app sẽ báo.
+- AI vẫn có thể sai – **luôn kiểm tra trước khi bấm Lưu**.
+
 ### Tự đọc ngày chụp / KQ + ô ngày trên máy tính (bản 2.5)
 - Khi tự đọc ảnh, app tìm cả **ngày chụp / ngày kết quả** và điền vào ô **Ngày chụp / KQ** (chỉ khi ô còn trống).
 - **Chỉ nhận ngày từ năm 2018 đến hôm nay**; bỏ qua ngày đứng sau nhãn *Ngày sinh / Sinh ngày / Năm sinh / DOB / NS* (kể cả trẻ sinh sau 2018),
@@ -150,11 +159,12 @@ App nhận các nhãn hay gặp: *Họ và tên / Họ tên (người bệnh) / 
 | `index.html`, `app.js`, `styles.css`, `manifest.webmanifest`, `icons/` | Giao diện (đưa lên GitHub Pages) |
 | `config.js` | **Anh sửa** – địa chỉ + khoá công khai của Supabase |
 | `ocr.js` | Đọc chữ trên ảnh + tách họ tên / ngày sinh / PID (bản 2.1) |
+| `ai.js` | Nút ✨ AI: đọc kết luận bằng Gemini, khoá lưu trên máy (bản 2.14) |
 | `bbhc.js` | Điền mẫu biên bản hội chẩn Word (bản 2.7) |
 | `video.js` | Đọc thông tin, ảnh bìa và nén video trên máy (bản 2.9) |
 | `supabase/schema.sql` = `supabase/1_SQL_chep_vao_Supabase.txt` | Cơ sở dữ liệu + phân quyền (chạy 1 lần). Mở bản `.txt` để chép |
 
-Máy chủ: **Supabase** gói miễn phí (đăng nhập, cơ sở dữ liệu, kho ảnh riêng tư). Không cần tài khoản AI.
+Máy chủ: **Supabase** gói miễn phí (đăng nhập, cơ sở dữ liệu, kho ảnh riêng tư). Không bắt buộc tài khoản AI (nút ✨ AI cần khoá Gemini miễn phí, tuỳ chọn).
 
 ---
 
@@ -194,8 +204,9 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 
 ### Bước 4 – Đưa app lên mạng (GitHub Pages)
 1. GitHub → tạo repo mới, vd **`hoso-bn`** (Public cũng được: code không chứa bí mật, dữ liệu được bảo vệ bằng phân quyền trong database).
-2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
+2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `ai.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
    **Cập nhật từ bản 2.9 lên 2.10 / 2.11:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
+   **Lên 2.14:** tải `app.js`, `ocr.js` và file mới `ai.js`.
    (Đang ở bản cũ hơn 2.9: tải thêm `bbhc.js`, `video.js`, `styles.css`.)
    (Nếu đang ở bản cũ hơn 2.5: tải thêm `ocr.js`.)
    Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`, `supabase/7_SQL_them_ngay_gio_phau_thuat.txt`.

@@ -312,18 +312,71 @@ function scheduleIdle() {
   }, 3 * 60 * 1000);
 }
 
-async function toCanvas(src) {
+async function loadImg(src) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.src = src;
   await img.decode();
-  const s = Math.min(1, OCR_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  return img;
+}
+
+/** Vẽ ảnh lên canvas theo tỉ lệ `s`, chuyển xám + kéo giãn độ tương phản (ảnh chụp phiếu thường xám, nhạt) */
+function toCanvas(img, s) {
   const c = document.createElement('canvas');
-  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
-  const ctx = c.getContext('2d');
+  c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0, c.width, c.height);
+  try {
+    const id = ctx.getImageData(0, 0, c.width, c.height), px = id.data, n = px.length / 4;
+    const gray = new Uint8Array(n), hist = new Uint32Array(256);
+    for (let i = 0, j = 0; j < n; i += 4, j++) { const g = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8; gray[j] = g; hist[g]++; }
+    // mức 1% tối nhất → đen, 1% sáng nhất → trắng
+    let lo = 0, hi = 255, acc = 0;
+    while (lo < 255 && (acc += hist[lo]) < n * 0.01) lo++;
+    acc = 0;
+    while (hi > 0 && (acc += hist[hi]) < n * 0.01) hi--;
+    if (hi - lo < 40) { lo = 0; hi = 255; }                 // ảnh gần như một màu: để nguyên
+    const k = 255 / (hi - lo);
+    for (let i = 0, j = 0; j < n; i += 4, j++) {
+      const v = Math.max(0, Math.min(255, (gray[j] - lo) * k));
+      px[i] = px[i + 1] = px[i + 2] = v; px[i + 3] = 255;
+    }
+    ctx.putImageData(id, 0, 0);
+  } catch { /* trình duyệt chặn đọc điểm ảnh: dùng ảnh màu */ }
   return c;
+}
+
+/** Dòng chữ (kèm khung) có nhãn "Kết luận" – lấy dòng sau cùng, như extractConclusion */
+function conclLine(blocks) {
+  let hit = null;
+  for (const b of blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const n = normMap(String(l.text || '').trim()).out;
+    CONCL_ANY.lastIndex = 0;
+    if (CONCL_HEAD.test(n) || CONCL_ANY.test(n)) hit = l;
+  }
+  CONCL_ANY.lastIndex = 0;
+  return hit;
+}
+
+const ZOOM_LINE_PX = 42;        // chiều cao dòng chữ mong muốn khi đọc lại vùng kết luận
+const ZOOM_MAX_SIDE = 4200;     // giới hạn bộ nhớ trên điện thoại
+
+/**
+ * Lần đọc thứ 2: phóng to riêng vùng từ dòng "Kết luận" xuống hết ảnh rồi đọc lại.
+ * Chữ nhỏ trên ảnh chụp phiếu kết quả đọc đúng hơn nhiều khi được phóng to.
+ */
+async function rereadConclusion(worker, img, s1, line, rotateRadians) {
+  const lh = Math.max(1, line.bbox.y1 - line.bbox.y0);
+  const natMax = Math.max(img.naturalWidth, img.naturalHeight);
+  const s2 = Math.min(s1 * Math.min(3, ZOOM_LINE_PX / lh), ZOOM_MAX_SIDE / natMax);
+  if (s2 < s1 * 1.25) return null;                         // chữ đã đủ to: không cần đọc lại
+  const c = toCanvas(img, s2), f = s2 / s1;
+  const top = Math.max(0, Math.floor((line.bbox.y0 - lh * 0.6) * f));
+  const rect = { left: 0, top, width: c.width, height: c.height - top };
+  if (rect.height < 20) return null;
+  const { data } = await worker.recognize(c, { rectangle: rect, rotateRadians: rotateRadians || 0 });
+  return extractConclusion(data.text || '');
 }
 
 /**
@@ -346,10 +399,21 @@ async function scanOne(src, onProgress) {
   onProgress(null, 'Đang chuẩn bị…');
   try {
     const worker = await getWorker();
-    const canvas = await toCanvas(src);
-    const { data } = await worker.recognize(canvas);
+    const img = await loadImg(src);
+    const s1 = Math.min(1, OCR_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    // rotateAuto: tự chỉnh ảnh chụp hơi nghiêng
+    const { data } = await worker.recognize(toCanvas(img, s1), { rotateAuto: true }, { text: true, blocks: true });
     const text = data.text || '';
-    return { text, fields: parsePatientText(text), conclusion: extractConclusion(text), examDate: extractExamDate(text) };
+    let conclusion = extractConclusion(text);
+    const line = conclLine(data.blocks);
+    if (line) {
+      try {
+        onProgress(null, 'Đang phóng to vùng “Kết luận” để đọc lại…');
+        const c2 = await rereadConclusion(worker, img, s1, line, data.rotateRadians);
+        if (c2) conclusion = c2;
+      } catch (e) { console.warn('OCR lần 2', e); }
+    }
+    return { text, fields: parsePatientText(text), conclusion, examDate: extractExamDate(text) };
   } finally {
     scheduleIdle();
     onProg = null;
