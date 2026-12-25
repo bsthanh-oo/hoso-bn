@@ -40,7 +40,7 @@ const NAME_STRONG = new RegExp(
   `|T[E3]N\\s*(?:NGUOI\\s*BENH|BENH\\s*NHAN|BN|NB)|PATIENT'?S?\\s*NAME|FULL\\s*NAME)\\s*[:;.\\-]?\\s*`);
 const NAME_WEAK = /(?:^|[^A-Z])(?:NGUOI\s*BENH|BENH\s*NHAN|PATIENT|NAME|BN)\s*[:;]\s*/;   // bắt buộc có dấu ":"
 const NAME_STOP = /\s(?:NAM\s*SINH|NGAY\s*(?:THANG\s*NAM\s*)?SINH|SINH\s*NGAY|SINH\s*NAM|TUOI|GIOI(?:\s*TINH)?|PHAI|SEX|AGE|DOB|D\s*O\s*B|P[I1L]D|ID\b|MA\s|SO\s|DIA\s*CHI|DOI\s*TUONG|KHOA|BUONG|GIUONG|SDT|DIEN\s*THOAI|CCCD|CMND|BHYT|DAN\s*TOC|NGHE\s*NGHIEP|QUOC\s*TICH|CHAN\s*DOAN)\b|[0-9:|;(\[]/;
-const NOT_NAME = /\b(?:PHIEU|KET\s*QUA|BENH\s*VIEN|KHOA|CHAN\s*DOAN|HOI\s*CHAN|GIAY|SO\s*Y\s*TE|TRUNG\s*TAM|BAC\s*SI|DIEU\s*DUONG|CHUP|CONG\s*HUONG|CAT\s*LOP|X\s*QUANG|THONG\s*TIN)\b/;
+const NOT_NAME = /\b(?:PHIEU|KET\s*QUA|BENH\s*VIEN|KHOA|CHAN\s*DOAN|HOI\s*CHAN|GIAY|SO\s*Y\s*TE|TRUNG\s*TAM|BAC\s*SI|DIEU\s*DUONG|CHUP|CONG\s*HUONG|CAT\s*LOP|SIEU\s*AM|X\s*QUANG|THONG\s*TIN)\b/;
 
 const DOB_FULL = /(?:NGAY\s*(?:THANG\s*NAM\s*)?SINH|SINH\s*NGAY|D\s*\.?\s*O\s*\.?\s*B|DATE\s*OF\s*BIRTH|BIRTH\s*DATE|N\s*\.?\s*SINH|\bNS)\s*[:.]?\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4})/;
 const DOB_WORDS = /SINH\s*(?:NGAY)?\s*:?\s*(\d{1,2})\s*THANG\s*(\d{1,2})\s*NAM\s*(\d{4})/;
