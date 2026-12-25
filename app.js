@@ -18,7 +18,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.14.1';
+const APP_VERSION = '2.15.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -27,6 +27,7 @@ const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 const TYPES = [
   { k: 'lam_sang', label: 'Ảnh lâm sàng',      short: 'Lâm sàng', c: '#DB2777' },
   { k: 'xquang',   label: 'X-quang',           short: 'XQ',       c: '#2563EB' },
+  { k: 'sieu_am',  label: 'Siêu âm',           short: 'Siêu âm',  c: '#92400E' },
   { k: 'mri',      label: 'MRI',               short: 'MRI',      c: '#7C3AED' },
   { k: 'clvt',     label: 'CLVT',              short: 'CLVT',     c: '#0F766E' },
   { k: 'ct_phoi',  label: 'CLVT phổi',         short: 'CLVT phổi', c: '#0891B2' },
@@ -696,7 +697,7 @@ function findExisting(f) {
     (nk && norm(p.full_name) === nk && (!f.birth_year || !p.birth_year || p.birth_year === f.birth_year)));
 }
 /** Thứ tự ảnh trong slide: theo ngày chụp (cũ → mới; ảnh chưa có ngày để cuối), cùng ngày thì theo loại:
- *  Lâm sàng, XQ, MRI, CLVT, CLVT phổi, Xạ hình, GPB, Hội chẩn, Khác */
+ *  Lâm sàng, XQ, Siêu âm, MRI, CLVT, CLVT phổi, Xạ hình, GPB, Hội chẩn, Khác */
 function sortForSlides(docs) {
   const order = Object.fromEntries(TYPES.map((t, i) => [t.k, i]));
   return [...docs].sort((a, b) =>
@@ -2215,7 +2216,7 @@ function assignPicker(ids, current = '') {
 // =====================================================================
 const BB_DIR = () => `${S.team.id}/mau`;
 const BB_PREFIX = 'bien-ban-hoi-chan-';
-const BB_LABEL = { lam_sang: 'Lâm sàng', xquang: 'X-quang', mri: 'MRI', clvt: 'CLVT', ct_phoi: 'CLVT phổi', xa_hinh: 'Xạ hình xương',
+const BB_LABEL = { lam_sang: 'Lâm sàng', xquang: 'X-quang', sieu_am: 'Siêu âm', mri: 'MRI', clvt: 'CLVT', ct_phoi: 'CLVT phổi', xa_hinh: 'Xạ hình xương',
   gpb: 'Giải phẫu bệnh', hoi_chan: 'Hội chẩn', khac: 'Khác', chua_ro: 'Ảnh' };
 const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 

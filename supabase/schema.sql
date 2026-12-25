@@ -72,7 +72,7 @@ create table if not exists public.documents (
   thumb_path    text,
   batch_id      text,
   source        text not null default 'app',          -- 'app' | 'shortcut'
-  doc_type      text not null default 'chua_ro',      -- xquang | mri | ct_phoi | xa_hinh | gpb | hoi_chan | khac | chua_ro
+  doc_type      text not null default 'chua_ro',      -- xquang | sieu_am | mri | ct_phoi | xa_hinh | gpb | hoi_chan | khac | chua_ro
   exam_date     date,
   body_part     text,
   summary       text,                                 -- kết luận (bác sĩ tự ghi, tuỳ chọn)

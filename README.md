@@ -1,6 +1,6 @@
-# Hồ sơ BN – Hội chẩn U xương (bản 2.13.0)
+# Hồ sơ BN – Hội chẩn U xương (bản 2.15.0)
 
-Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**; AI chỉ dùng khi bấm nút ✨ AI (tuỳ chọn, khoá Gemini miễn phí). Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
+Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, siêu âm, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**; AI chỉ dùng khi bấm nút ✨ AI (tuỳ chọn, khoá Gemini miễn phí). Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
 ## Cách dùng hằng ngày
 
@@ -9,7 +9,7 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
 3. Màn **Đánh dấu ảnh**:
    - **Bệnh nhân**: chọn BN có sẵn (gõ tìm, không cần dấu), hoặc **Tạo bệnh nhân mới** ngay tại đây.
    - **Đánh dấu tất cả là…**: bấm 1 nút để gán cùng loại cho cả lô (vd tất cả là MRI).
-   - Mỗi ảnh có hàng nút **Lâm sàng · XQ · MRI · CLVT · CLVT phổi · Xạ hình · GPB · Hội chẩn · Khác**: bấm để tích, bấm lại để bỏ. Chạm ảnh để xem lớn, × để bỏ ảnh khỏi lô.
+   - Mỗi ảnh có hàng nút **Lâm sàng · XQ · Siêu âm · MRI · CLVT · CLVT phổi · Xạ hình · GPB · Hội chẩn · Khác**: bấm để tích, bấm lại để bỏ. Chạm ảnh để xem lớn, × để bỏ ảnh khỏi lô.
    - (Tuỳ chọn) **Ngày chụp** áp cho cả lô.
    - **Lưu** → ảnh vào đúng mục trong hồ sơ BN.
 4. Ảnh chưa tích loại nằm ở mục **Chưa phân loại** trong hồ sơ; chạm ảnh để tích sau.
@@ -18,7 +18,7 @@ Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện 
    **Trình chiếu** (vuốt / phím mũi tên) và **PowerPoint**, nền trắng:
    - **Slide đầu:** họ tên, **tuổi**, giới, PID và **Bệnh sử**. Bệnh sử dài tự sang slide “Bệnh sử (tiếp)”, chữ không nhỏ hơn 14pt.
    - Bảng tóm tắt kết luận các ảnh (nếu có ghi kết luận).
-   - Mỗi ảnh 1 slide, xếp **theo ngày chụp / KQ (cũ → mới)**; cùng ngày thì theo loại **Lâm sàng → XQ → MRI → CLVT → CLVT phổi → Xạ hình → GPB → Hội chẩn → Khác**; ảnh chưa có ngày đặt cuối (theo loại).
+   - Mỗi ảnh 1 slide, xếp **theo ngày chụp / KQ (cũ → mới)**; cùng ngày thì theo loại **Lâm sàng → XQ → Siêu âm → MRI → CLVT → CLVT phổi → Xạ hình → GPB → Hội chẩn → Khác**; ảnh chưa có ngày đặt cuối (theo loại).
    - **Slide cuối:** **Chẩn đoán** và **Hướng điều trị**.
 7. Hồ sơ BN gồm: họ tên, ngày sinh / năm sinh (app tự tính tuổi), giới, PID, chẩn đoán, **bệnh sử**, **hướng điều trị**, ghi chú.
 
@@ -207,6 +207,7 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `ai.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
    **Cập nhật từ bản 2.9 lên 2.10 / 2.11:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
    **Lên 2.14:** tải `app.js`, `ocr.js` và file mới `ai.js`.
+   **Lên 2.15** (thêm loại ảnh Siêu âm): tải `app.js` và `ocr.js`; không cần chạy thêm SQL.
    (Đang ở bản cũ hơn 2.9: tải thêm `bbhc.js`, `video.js`, `styles.css`.)
    (Nếu đang ở bản cũ hơn 2.5: tải thêm `ocr.js`.)
    Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`, `supabase/7_SQL_them_ngay_gio_phau_thuat.txt`.
@@ -242,4 +243,4 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 | Lưu hồ sơ báo “CHƯA lưu được ngày sinh / bệnh sử / hướng điều trị” | Chạy `supabase/4_SQL…` và `supabase/5_SQL…` trong SQL Editor |
 | “permission denied for table …” | Chạy file `supabase/3_SQL_cap_quyen_chay_them.txt` trong SQL Editor (hoặc chạy lại toàn bộ file 1_SQL mới), rồi tải lại app |
 
-Phiên bản 2.11.0 · database: bản vá bảo mật 6 (12/2026)
+Phiên bản 2.15.0 · database: bản vá bảo mật 6 (12/2026)
