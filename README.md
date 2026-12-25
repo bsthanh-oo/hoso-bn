@@ -1,4 +1,4 @@
-# Hồ sơ BN – Hội chẩn U xương (bản 2.15.0)
+# Hồ sơ BN – Hội chẩn U xương (bản 2.16.0)
 
 Web app cài lên iPhone như app thường. Gom ảnh hồ sơ chuyển viện (X-quang, siêu âm, MRI, CLVT phổi, xạ hình xương, GPB, biên bản hội chẩn…) vào đúng hồ sơ bệnh nhân. **Bác sĩ tự chọn bệnh nhân và tích loại cho từng ảnh**; AI chỉ dùng khi bấm nút ✨ AI (tuỳ chọn, khoá Gemini miễn phí). Nhiều bác sĩ cùng đóng góp, xuất **PowerPoint** để hội chẩn.
 
@@ -94,6 +94,12 @@ Bấm vào ảnh (trong hồ sơ, Hộp thư hoặc màn đánh dấu) để m�
 - iPhone: **chụm 2 ngón** để phóng to, **chạm đúp** để phóng to tại chỗ, kéo 1 ngón để di chuyển.
 - Đóng: nút **×**, phím **Esc**, hoặc bấm vào nền tối ngoài ảnh.
 
+### Chọn chữ trong ảnh để sao chép (bản 2.16)
+- Chạm ảnh → nút **Chọn chữ** cạnh ô Kết luận. Ảnh không gửi đi đâu, không cần khoá.
+- **Chữ của máy** (iPhone, iPad, Mac): dùng Live Text có sẵn của Apple. Nhấn giữ vào chữ trên ảnh, kéo để bôi đen, bấm **Sao chép**, rồi bấm **Dán** ở ô bên dưới.
+- **App đọc** (mọi máy): app tự khoanh từng dòng chữ trên ảnh; chạm vào dòng nào thì dòng đó vào ô bên dưới, chạm lại để bỏ.
+- Sửa lại trong ô nếu cần, rồi bấm **Đưa vào Kết luận** (thêm vào sau phần đang có) hoặc **Sao chép**. Nhớ bấm **Lưu** ở màn ảnh.
+
 ### Đọc kết luận bằng AI Gemini + đọc trên máy chính xác hơn (bản 2.14)
 - **Đọc từ ảnh** (trên máy, miễn phí, ảnh không rời máy) giờ tự chỉnh ảnh hơi nghiêng, tăng tương phản, và **phóng to riêng vùng “Kết luận” để đọc lại** → ít sai chữ hơn với chữ nhỏ.
 - Nút mới **✨ AI** cạnh **Đọc từ ảnh**: dùng **AI Gemini** của Google đọc kết luận + ngày chụp/KQ, chính xác hơn nhiều với ảnh chụp nghiêng, mờ, nhiều cột.
@@ -159,6 +165,7 @@ App nhận các nhãn hay gặp: *Họ và tên / Họ tên (người bệnh) / 
 | `index.html`, `app.js`, `styles.css`, `manifest.webmanifest`, `icons/` | Giao diện (đưa lên GitHub Pages) |
 | `config.js` | **Anh sửa** – địa chỉ + khoá công khai của Supabase |
 | `ocr.js` | Đọc chữ trên ảnh + tách họ tên / ngày sinh / PID (bản 2.1) |
+| `textpick.js` | Màn Chọn chữ trên ảnh để sao chép / đưa vào Kết luận (bản 2.16) |
 | `ai.js` | Nút ✨ AI: đọc kết luận bằng Gemini, khoá lưu trên máy (bản 2.14) |
 | `bbhc.js` | Điền mẫu biên bản hội chẩn Word (bản 2.7) |
 | `video.js` | Đọc thông tin, ảnh bìa và nén video trên máy (bản 2.9) |
@@ -204,10 +211,11 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 
 ### Bước 4 – Đưa app lên mạng (GitHub Pages)
 1. GitHub → tạo repo mới, vd **`hoso-bn`** (Public cũng được: code không chứa bí mật, dữ liệu được bảo vệ bằng phân quyền trong database).
-2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `ai.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
+2. **Add file → Upload files** → kéo thả `index.html`, `app.js`, `ocr.js`, `ai.js`, `textpick.js`, `styles.css`, `config.js`, `manifest.webmanifest` và thư mục `icons`.
    **Cập nhật từ bản 2.9 lên 2.10 / 2.11:** chỉ cần tải lên 1 file `app.js`; các file khác giữ nguyên.
    **Lên 2.14:** tải `app.js`, `ocr.js` và file mới `ai.js`.
    **Lên 2.15** (thêm loại ảnh Siêu âm): tải `app.js` và `ocr.js`; không cần chạy thêm SQL.
+   **Lên 2.16** (chọn chữ trong ảnh): tải `app.js`, `ocr.js`, `styles.css` và file mới `textpick.js`.
    (Đang ở bản cũ hơn 2.9: tải thêm `bbhc.js`, `video.js`, `styles.css`.)
    (Nếu đang ở bản cũ hơn 2.5: tải thêm `ocr.js`.)
    Database cần các cột mới: chạy `supabase/4_SQL_them_ngay_sinh.txt` và `supabase/5_SQL_them_benh_su_huong_dieu_tri.txt`, `supabase/7_SQL_them_ngay_gio_phau_thuat.txt`.
@@ -243,4 +251,4 @@ Không tìm thấy Project URL: nhìn thanh địa chỉ trình duyệt khi đan
 | Lưu hồ sơ báo “CHƯA lưu được ngày sinh / bệnh sử / hướng điều trị” | Chạy `supabase/4_SQL…` và `supabase/5_SQL…` trong SQL Editor |
 | “permission denied for table …” | Chạy file `supabase/3_SQL_cap_quyen_chay_them.txt` trong SQL Editor (hoặc chạy lại toàn bộ file 1_SQL mới), rồi tải lại app |
 
-Phiên bản 2.15.0 · database: bản vá bảo mật 6 (12/2026)
+Phiên bản 2.16.0 · database: bản vá bảo mật 6 (12/2026)

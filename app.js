@@ -7,6 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG as RAW_CONFIG } from './config.js';
 import { scanImage, MIN_EXAM_YEAR } from './ocr.js';
+import { openTextPicker } from './textpick.js';
 import { readWithGemini, getGeminiKey, setGeminiKey, aiConsented, setAiConsent } from './ai.js';
 import { fillDocx, scanDocx, flatten, FIELDS as BB_FIELDS, DOCX_MIME } from './bbhc.js';
 import { isVideoFile, isVideoPath, prepareVideo, probeVideo, fmtMB, fmtDur, videoExt, videoMime } from './video.js';
@@ -18,7 +19,7 @@ const CONFIG = {
   SUPABASE_KEY: String(RAW_CONFIG.SUPABASE_KEY || '').trim(),
 };
 
-const APP_VERSION = '2.15.0';
+const APP_VERSION = '2.16.0';
 const PPTX_CDN = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const JSPDF_CDN = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -154,6 +155,7 @@ const I = {
   word: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 12.5l1.2 5 1.6-4 1.6 4 1.2-5"/></svg>',
   rotl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6"/><path d="M3.5 14a8.5 8.5 0 1 0 2.3-8.4L3 10"/></svg>',
   rotr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6"/><path d="M20.5 14a8.5 8.5 0 1 1-2.3-8.4L21 10"/></svg>',
+  pick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h1.5A2.5 2.5 0 0 1 12 6.5v11A2.5 2.5 0 0 0 14.5 20H16M16 4h-1.5A2.5 2.5 0 0 0 12 6.5M8 20h1.5a2.5 2.5 0 0 0 2.5-2.5M10 12h4"/></svg>',
   crop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>',
   prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
@@ -1804,8 +1806,9 @@ function openDoc(id, { swap = 0 } = {}) {
         <label class="field"><span>Vị trí</span><input class="input" name="body_part" value="${esc(d.body_part || '')}" placeholder="VD: Đùi trái"></label>
       </div>
       <div class="field"><div class="row" style="margin-bottom:5px"><span class="lbl grow" style="margin:0">${vid ? 'Mô tả / kết luận' : 'Kết luận'} <span class="muted">(hiện trên slide)</span></span>
-        ${vid ? '' : `<button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh (trên máy)">${I.scan} Đọc từ ảnh</button>
-          <button type="button" class="btn sm" data-act="doc-read-ai" data-id="${d.id}" title="Đọc bằng AI Gemini (gửi ảnh lên Google)" style="margin-left:6px">✨ AI</button>`}</div>
+        ${vid ? '' : `<button type="button" class="btn sm" data-act="doc-pick-text" data-id="${d.id}" title="Chọn chữ ngay trên ảnh rồi sao chép hoặc đưa vào Kết luận">${I.pick} Chọn chữ</button></div>
+        <div class="row concl-btns"><button type="button" class="btn sm" data-act="doc-read-concl" data-id="${d.id}" title="Đọc kết luận và ngày chụp/KQ trên ảnh (trên máy)">${I.scan} Đọc từ ảnh</button>
+          <button type="button" class="btn sm" data-act="doc-read-ai" data-id="${d.id}" title="Đọc bằng AI Gemini (gửi ảnh lên Google)">✨ AI</button>`}</div>
         <textarea class="input" name="summary" style="min-height:96px">${esc(d.summary || '')}</textarea>
         <div id="concl-st" class="small muted" style="margin-top:4px"></div></div>
       <label class="field"><span>Ghi chú</span><textarea class="input" name="note" style="min-height:60px">${esc(d.note || '')}</textarea></label>
@@ -2666,6 +2669,7 @@ const actions = {
   },
   'zoom-src': (el) => openLightbox(el.dataset.src),
   'doc-read-concl': (el) => readConclInto(el, 'ocr'),
+  'doc-pick-text': pickTextInto,
   'doc-read-ai': (el) => readConclInto(el, 'ai'),
   'gemini-clear': () => { setGeminiKey(''); setAiConsent(false); renderSettings(); toast('Đã xoá khoá Gemini trên máy này'); },
   'read-concl-all': async (el) => {
@@ -2848,6 +2852,27 @@ const actions = {
 };
 
 /** Đọc kết luận + ngày chụp cho ảnh đang mở, điền vào form (chưa lưu). via: 'ocr' (trên máy) | 'ai' (Gemini) */
+/** Mở màn "Chọn chữ" cho ảnh đang xem; đoạn chọn được thêm vào ô Kết luận (chưa lưu, chờ bấm Lưu) */
+async function pickTextInto(el) {
+  const wrap = el.closest('.sheet-wrap');
+  const form = wrap.querySelector('form[data-form="doc"]');
+  el.disabled = true;
+  try {
+    await wrap._rot?.flush();
+    const src = await blobUrlFromPath(docById(el.dataset.id).storage_path);
+    openTextPicker(src, {
+      closeIcon: I.close, toast,
+      onUse: (text) => {
+        const old = form.summary.value.trim();
+        form.summary.value = old ? old + '\n' + text : text;
+        form.querySelector('#concl-st').innerHTML = '<span style="color:var(--ok)">Đã đưa chữ vào Kết luận – kiểm tra lại rồi bấm <b>Lưu</b>.</span>';
+      },
+      onClose: () => URL.revokeObjectURL(src),
+    });
+  } catch (e) {
+    toast('Không tải được ảnh: ' + (e.message || e));
+  } finally { el.disabled = false; }
+}
 async function readConclInto(el, via) {
   const wrap = el.closest('.sheet-wrap');
   const form = wrap.querySelector('form[data-form="doc"]');
