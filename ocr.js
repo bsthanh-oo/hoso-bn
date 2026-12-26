@@ -390,12 +390,16 @@ export function scanImage(src, onProgress = () => {}) {
   queue = run.catch(() => {});
   return run;
 }
-async function scanOne(src, onProgress) {
-  onProg = (m) => {
+/** Đổi trạng thái của Tesseract thành (phần trăm, mô tả) */
+function progressTo(onProgress) {
+  return (m) => {
     const p = Math.round((m.progress || 0) * 100);
     if (m.status === 'recognizing text') onProgress(p, `Đang đọc chữ… ${p}%`);
     else if (/load|initializ/i.test(m.status || '')) onProgress(null, 'Đang chuẩn bị công cụ đọc chữ (lần đầu ~5 MB)…');
   };
+}
+async function scanOne(src, onProgress) {
+  onProg = progressTo(onProgress);
   onProgress(null, 'Đang chuẩn bị…');
   try {
     const worker = await getWorker();
@@ -414,6 +418,47 @@ async function scanOne(src, onProgress) {
       } catch (e) { console.warn('OCR lần 2', e); }
     }
     return { text, fields: parsePatientText(text), conclusion, examDate: extractExamDate(text) };
+  } finally {
+    scheduleIdle();
+    onProg = null;
+  }
+}
+
+/**
+ * Đọc chữ kèm VỊ TRÍ từng dòng, để hiện khung chọn chữ ngay trên ảnh (màn "Chọn chữ").
+ * Toạ độ là tỉ lệ 0–1 so với ảnh; angle (radian) là độ nghiêng của dòng chữ trên ảnh.
+ * @returns {Promise<{lines: {text: string, cx: number, cy: number, w: number, h: number, isConcl: boolean}[], angle: number}>}
+ */
+export function readLines(src, onProgress = () => {}) {
+  const run = queue.then(() => linesOne(src, onProgress));
+  queue = run.catch(() => {});
+  return run;
+}
+async function linesOne(src, onProgress) {
+  onProg = progressTo(onProgress);
+  onProgress(null, 'Đang chuẩn bị…');
+  try {
+    const worker = await getWorker();
+    const img = await loadImg(src);
+    const s = Math.min(1, OCR_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = toCanvas(img, s);
+    const { data } = await worker.recognize(c, { rotateAuto: true }, { text: true, blocks: true });
+    // rotateAuto xoay ảnh quanh tâm trước khi đọc → khung trả về theo ảnh ĐÃ xoay; xoay ngược lại để khớp ảnh gốc
+    const a = data.rotateRadians || 0, cos = Math.cos(a), sin = Math.sin(a);
+    const W = c.width, H = c.height;
+    const lines = [];
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+      const text = String(l.text || '').replace(/\s+/g, ' ').trim();
+      if (l.confidence < 30 || text.replace(/[^\p{L}\p{N}]/gu, '').length < 2) continue;   // vệt bẩn, đường kẻ
+      const { x0, y0, x1, y1 } = l.bbox;
+      const dx = (x0 + x1) / 2 - W / 2, dy = (y0 + y1) / 2 - H / 2;
+      lines.push({
+        text, isConcl: CONCL_HEAD.test(normMap(text).out),
+        cx: 0.5 + (dx * cos + dy * sin) / W, cy: 0.5 + (dy * cos - dx * sin) / H,
+        w: (x1 - x0) / W, h: (y1 - y0) / H,
+      });
+    }
+    return { lines, angle: -a };
   } finally {
     scheduleIdle();
     onProg = null;
